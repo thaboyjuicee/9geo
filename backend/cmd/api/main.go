@@ -32,7 +32,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	server := &Server{DB: db, Sessions: NewSessionStore()}
+	server := &Server{DB: db, Sessions: NewSessionStore(db)}
 	ensureAdmin(db)
 
 	router := gin.New()

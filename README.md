@@ -1,5 +1,45 @@
 # 9geo
 
+Native MVP development is supported without Docker.
+
+## Native setup
+
+1. Start PostgreSQL 15+ and create the `9geo` database/user.
+2. Apply `backend/migrations/001_initial_schema.sql`.
+3. Apply `002_seed_mock_round.sql`, then `004_sessions.sql` as needed.
+4. Start the API:
+
+```powershell
+cd backend
+$env:DATABASE_URL="postgres://9geo:9geo@localhost:5432/9geo?sslmode=disable"
+go run ./cmd/api
+```
+
+5. Start the web app:
+
+```powershell
+npm run dev
+```
+
+Docker is not required for native development and Compose startup is not validated in environments without Docker.
+
+## API
+
+- Public: `GET /api/today`, `GET /api/leaderboard`
+- Auth: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/me`
+- Gameplay: `GET /api/me/challenge`, `GET /api/rounds/:n`, `POST /api/rounds/:n/clues/:level/reveal`, `POST /api/rounds/:n/guess`, `GET /api/results`
+- Admin: `GET /api/admin/locations`, `POST /api/admin/locations`
+
+## Scoring
+
+The Go scoring package uses Haversine distance with Earth radius `6371.0088 km`. Defaults are 5000 max score, 140 km decay, 0.15 km perfect radius, 12 percent per clue, and 60 percent maximum clue penalty.
+
+## Open decisions
+
+- Mock imagery is shipped for development. External imagery providers require licence/terms review.
+- Production map tile traffic needs an approved configurable tile provider.
+- Sessions are stored in PostgreSQL, but process-local session caching is also used.
+
 An MVP geography guessing game built with Next.js, Go/Gin, PostgreSQL, and MapLibre.
 
 ## Phase 1 local development

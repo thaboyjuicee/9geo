@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"log"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -25,10 +26,11 @@ type session struct {
 type SessionStore struct {
 	mu       sync.RWMutex
 	sessions map[string]session
+	db       *sql.DB
 }
 
-func NewSessionStore() *SessionStore {
-	return &SessionStore{sessions: map[string]session{}}
+func NewSessionStore(db *sql.DB) *SessionStore {
+	return &SessionStore{sessions: map[string]session{}, db: db}
 }
 func (s *SessionStore) Create(user session) string {
 	b := make([]byte, 32)
@@ -37,18 +39,33 @@ func (s *SessionStore) Create(user session) string {
 	s.mu.Lock()
 	s.sessions[id] = user
 	s.mu.Unlock()
+	if s.db != nil {
+		_, _ = s.db.Exec(`INSERT INTO sessions(token,user_id,email,role) VALUES($1,$2,$3,$4)`, id, user.UserID, user.Email, user.Role)
+	}
 	return id
 }
 func (s *SessionStore) Get(id string) (session, bool) {
 	s.mu.RLock()
 	v, ok := s.sessions[id]
 	s.mu.RUnlock()
-	return v, ok
+	if ok {
+		return v, true
+	}
+	if s.db != nil {
+		err := s.db.QueryRow(`SELECT user_id,email,role FROM sessions WHERE token=$1 AND expires_at>NOW()`, id).Scan(&v.UserID, &v.Email, &v.Role)
+		if err == nil {
+			return v, true
+		}
+	}
+	return session{}, false
 }
 func (s *SessionStore) Delete(id string) {
 	s.mu.Lock()
 	delete(s.sessions, id)
 	s.mu.Unlock()
+	if s.db != nil {
+		_, _ = s.db.Exec(`DELETE FROM sessions WHERE token=$1`, id)
+	}
 }
 func (s *Server) routes(r *gin.Engine) {
 	r.GET("/healthz", s.health)
@@ -57,11 +74,33 @@ func (s *Server) routes(r *gin.Engine) {
 	r.POST("/api/auth/register", s.register)
 	r.POST("/api/auth/login", s.login)
 	r.POST("/api/auth/logout", s.logout)
+	r.GET("/api/me", s.requireAuth(s.me))
 	r.GET("/api/me/challenge", s.requireAuth(s.meChallenge))
 	r.GET("/api/rounds/:n", s.requireAuth(s.round))
 	r.POST("/api/rounds/:n/clues/:level/reveal", s.requireAuth(s.revealClue))
 	r.POST("/api/rounds/:n/guess", s.requireAuth(s.guess))
 	r.GET("/api/results", s.requireAuth(s.results))
+	r.GET("/api/admin/locations", s.requireAdmin(s.adminLocations))
+	r.POST("/api/admin/locations", s.requireAdmin(s.adminCreateLocation))
+	r.GET("/api/admin/challenges", s.requireAdmin(s.adminChallenges))
+	r.POST("/api/admin/challenges", s.requireAdmin(s.adminCreateChallenge))
+	r.POST("/api/admin/location-images", s.requireAdmin(s.adminCreateLocationImage))
+	r.POST("/api/admin/location-clues", s.requireAdmin(s.adminCreateLocationClue))
+}
+
+func (s *Server) requireAdmin(next gin.HandlerFunc) gin.HandlerFunc {
+	return s.requireAuth(func(c *gin.Context) {
+		if currentSession(c).Role != "admin" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Admin access required"})
+			return
+		}
+		next(c)
+	})
+}
+
+func (s *Server) me(c *gin.Context) {
+	user := currentSession(c)
+	c.JSON(http.StatusOK, gin.H{"id": user.UserID, "email": user.Email, "role": user.Role})
 }
 
 func (s *Server) health(c *gin.Context) {
@@ -285,11 +324,210 @@ WHERE dc.challenge_date=CURRENT_DATE AND cr.round_number=$1`, n).Scan(&challenge
 		c.JSON(500, gin.H{"error": "Could not record guess"})
 		return
 	}
+	var roundsPlayed int
+	s.DB.QueryRow(`SELECT COUNT(*) FROM player_attempts WHERE challenge_id=$1 AND user_id=$2`, challengeID, user.UserID).Scan(&roundsPlayed)
+	var roundCount int
+	s.DB.QueryRow(`SELECT round_count FROM daily_challenges WHERE id=$1`, challengeID).Scan(&roundCount)
+	if roundsPlayed >= roundCount {
+		var displayName string
+		s.DB.QueryRow(`SELECT display_name FROM users WHERE id=$1`, user.UserID).Scan(&displayName)
+		s.DB.Exec(`
+INSERT INTO challenge_results(challenge_id,user_id,display_name,total_score,total_distance_km,rounds_played,completed_at)
+SELECT $1,$2,$3,COALESCE(SUM(score),0),COALESCE(SUM(distance_km),0),COUNT(*),NOW()
+FROM player_attempts WHERE challenge_id=$1 AND user_id=$2
+ON CONFLICT(challenge_id,user_id) DO UPDATE SET display_name=EXCLUDED.display_name,total_score=EXCLUDED.total_score,
+total_distance_km=EXCLUDED.total_distance_km,rounds_played=EXCLUDED.rounds_played,completed_at=NOW()`,
+			challengeID, user.UserID, displayName)
+	}
 	c.JSON(200, gin.H{"repeat": false, "distanceKm": distance, "baseScore": base, "score": score, "cluesRevealed": clues, "guess": gin.H{"latitude": in.Latitude, "longitude": in.Longitude}, "answer": gin.H{"latitude": alat, "longitude": alng, "name": name}})
 }
 
-func (s *Server) leaderboard(c *gin.Context) { c.JSON(200, []any{}) }
-func (s *Server) results(c *gin.Context)     { c.JSON(200, []any{}) }
+func (s *Server) leaderboard(c *gin.Context) {
+	rows, err := s.DB.Query(`
+SELECT u.display_name, COALESCE(SUM(pa.score),0), COALESCE(SUM(pa.distance_km),0)
+FROM users u JOIN player_attempts pa ON pa.user_id=u.id
+JOIN daily_challenges dc ON dc.id=pa.challenge_id
+WHERE dc.challenge_date=CURRENT_DATE
+GROUP BY u.id,u.display_name
+ORDER BY SUM(pa.score) DESC LIMIT 50`)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not load leaderboard"})
+		return
+	}
+	defer rows.Close()
+	result := []gin.H{}
+	rank := 1
+	for rows.Next() {
+		var name string
+		var score int
+		var distance float64
+		if rows.Scan(&name, &score, &distance) == nil {
+			result = append(result, gin.H{"rank": rank, "displayName": name, "score": score, "distanceKm": distance})
+			rank++
+		}
+	}
+	c.JSON(200, result)
+}
+
+func (s *Server) results(c *gin.Context) {
+	user := currentSession(c)
+	rows, err := s.DB.Query(`
+SELECT dc.challenge_date::text,dc.title,COALESCE(SUM(pa.score),0),COALESCE(SUM(pa.distance_km),0),COUNT(pa.id)
+FROM daily_challenges dc JOIN player_attempts pa ON pa.challenge_id=dc.id
+WHERE pa.user_id=$1
+GROUP BY dc.id,dc.challenge_date,dc.title
+ORDER BY dc.challenge_date DESC`, user.UserID)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not load results"})
+		return
+	}
+	defer rows.Close()
+	result := []gin.H{}
+	for rows.Next() {
+		var date, title string
+		var score int
+		var distance float64
+		var rounds int
+		if rows.Scan(&date, &title, &score, &distance, &rounds) == nil {
+			result = append(result, gin.H{"date": date, "title": title, "totalScore": score, "totalDistanceKm": distance, "roundsPlayed": rounds})
+		}
+	}
+	c.JSON(200, result)
+}
+
+func (s *Server) adminLocations(c *gin.Context) {
+	rows, err := s.DB.Query(`SELECT id,name,country,region,city,latitude,longitude,difficulty,category,verification_status FROM locations ORDER BY id`)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not load locations"})
+		return
+	}
+	defer rows.Close()
+	result := []gin.H{}
+	for rows.Next() {
+		var id int64
+		var name, country, difficulty, category, status string
+		var region, city sql.NullString
+		var lat, lng float64
+		if rows.Scan(&id, &name, &country, &region, &city, &lat, &lng, &difficulty, &category, &status) == nil {
+			result = append(result, gin.H{"id": id, "name": name, "country": country, "region": region.String, "city": city.String, "latitude": lat, "longitude": lng, "difficulty": difficulty, "category": category, "verificationStatus": status})
+		}
+	}
+	c.JSON(200, result)
+}
+
+func (s *Server) adminCreateLocation(c *gin.Context) {
+	var in struct {
+		Name               string  `json:"name"`
+		Country            string  `json:"country"`
+		Region             string  `json:"region"`
+		City               string  `json:"city"`
+		Difficulty         string  `json:"difficulty"`
+		Category           string  `json:"category"`
+		VerificationStatus string  `json:"verificationStatus"`
+		Latitude           float64 `json:"latitude"`
+		Longitude          float64 `json:"longitude"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(400, gin.H{"error": "Invalid location"})
+		return
+	}
+	var id int64
+	err := s.DB.QueryRow(`INSERT INTO locations(name,country,region,city,latitude,longitude,difficulty,category,verification_status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		in.Name, in.Country, in.Region, in.City, in.Latitude, in.Longitude, in.Difficulty, in.Category, in.VerificationStatus).Scan(&id)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not create location"})
+		return
+	}
+	c.JSON(201, gin.H{"id": id})
+}
+
+func (s *Server) adminChallenges(c *gin.Context) {
+	rows, err := s.DB.Query(`SELECT id,challenge_date::text,title,round_count,status,source FROM daily_challenges ORDER BY challenge_date DESC`)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not load challenges"})
+		return
+	}
+	defer rows.Close()
+	result := []gin.H{}
+	for rows.Next() {
+		var id, rounds int64
+		var date, title, status, source string
+		if rows.Scan(&id, &date, &title, &rounds, &status, &source) == nil {
+			result = append(result, gin.H{"id": id, "date": date, "title": title, "roundCount": rounds, "status": status, "source": source})
+		}
+	}
+	c.JSON(200, result)
+}
+
+func (s *Server) adminCreateChallenge(c *gin.Context) {
+	var in struct {
+		Date       string `json:"date"`
+		Title      string `json:"title"`
+		RoundCount int    `json:"roundCount"`
+		Status     string `json:"status"`
+		Source     string `json:"source"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || in.RoundCount < 1 || in.RoundCount > 5 {
+		c.JSON(400, gin.H{"error": "A valid challenge is required"})
+		return
+	}
+	if in.Status == "" {
+		in.Status = "draft"
+	}
+	if in.Source == "" {
+		in.Source = "manual"
+	}
+	var id int64
+	err := s.DB.QueryRow(`INSERT INTO daily_challenges(challenge_date,title,round_count,status,source) VALUES($1,$2,$3,$4,$5) RETURNING id`, in.Date, in.Title, in.RoundCount, in.Status, in.Source).Scan(&id)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not create challenge"})
+		return
+	}
+	c.JSON(201, gin.H{"id": id})
+}
+
+func (s *Server) adminCreateLocationImage(c *gin.Context) {
+	var in struct {
+		LocationID  int64  `json:"locationId"`
+		Provider    string `json:"provider"`
+		Kind        string `json:"kind"`
+		URL         string `json:"url"`
+		Attribution string `json:"attribution"`
+		License     string `json:"license"`
+		IsPrimary   bool   `json:"isPrimary"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(400, gin.H{"error": "Invalid image"})
+		return
+	}
+	_, err := s.DB.Exec(`INSERT INTO location_images(location_id,provider,kind,url,attribution,license,is_primary) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+		in.LocationID, in.Provider, in.Kind, in.URL, in.Attribution, in.License, in.IsPrimary)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not create image"})
+		return
+	}
+	c.Status(http.StatusCreated)
+}
+
+func (s *Server) adminCreateLocationClue(c *gin.Context) {
+	var in struct {
+		LocationID int64  `json:"locationId"`
+		Level      int    `json:"level"`
+		Label      string `json:"label"`
+		Text       string `json:"text"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || in.Level < 1 || in.Level > 4 {
+		c.JSON(400, gin.H{"error": "Invalid clue"})
+		return
+	}
+	_, err := s.DB.Exec(`INSERT INTO location_clues(location_id,level,label,text) VALUES($1,$2,$3,$4) ON CONFLICT(location_id,level) DO UPDATE SET label=EXCLUDED.label,text=EXCLUDED.text`,
+		in.LocationID, in.Level, in.Label, in.Text)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not create clue"})
+		return
+	}
+	c.Status(http.StatusCreated)
+}
 
 func ensureAdmin(db *sql.DB) {
 	var count int
