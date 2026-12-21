@@ -2,73 +2,61 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-type healthResponse struct {
-	Status   string `json:"status"`
-	Database string `json:"database"`
+type Server struct {
+	DB       *sql.DB
+	Sessions *SessionStore
 }
 
 func main() {
 	gin.SetMode(ginReleaseMode())
-
-	port := envOrDefault("PORT", "8080")
 	databaseURL := envOrDefault("DATABASE_URL", "postgres://9geo:9geo@localhost:5432/9geo?sslmode=disable")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
+	db, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
+	defer db.Close()
+	db.SetMaxOpenConns(10)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
 		log.Fatal(err)
 	}
 
+	server := &Server{DB: db, Sessions: NewSessionStore()}
+	ensureAdmin(db)
+
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery())
-	router.Use(func(c *gin.Context) {
-		c.Header("Access-Control-Allow-Origin", "*")
+	router.Use(gin.Logger(), gin.Recovery(), corsMiddleware())
+	server.routes(router)
+
+	httpServer := &http.Server{Addr: ":" + envOrDefault("PORT", "8080"), Handler: router}
+	log.Printf("9geo API listening on %s", httpServer.Addr)
+	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+}
+
+func corsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Access-Control-Allow-Origin", envOrDefault("WEB_ORIGIN", "http://localhost:3000"))
+		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Allow-Headers", "Content-Type")
-		c.Header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+		c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
 		c.Next()
-	})
-	router.GET("/healthz", healthHandler(pool))
-	registerAPIRoutes(router, pool)
-
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: router,
-	}
-
-	log.Printf("9geo API listening on %s", server.Addr)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
-}
-
-func healthHandler(pool *pgxpool.Pool) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
-			c.JSON(http.StatusServiceUnavailable, healthResponse{Status: "degraded", Database: "unavailable"})
-			return
-		}
-
-		c.JSON(http.StatusOK, healthResponse{Status: "ok", Database: "connected"})
 	}
 }
 
@@ -80,8 +68,8 @@ func envOrDefault(key, fallback string) string {
 }
 
 func ginReleaseMode() string {
-	if os.Getenv("GIN_MODE") != "" {
-		return os.Getenv("GIN_MODE")
+	if value := os.Getenv("GIN_MODE"); value != "" {
+		return value
 	}
 	return gin.ReleaseMode
 }

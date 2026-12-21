@@ -5,19 +5,29 @@ import (
 	"testing"
 )
 
-func TestHaversineDistanceMeters(t *testing.T) {
-	distance := HaversineDistanceMeters(6.5244, 3.3792, 6.4541, 3.3947)
-	if math.Abs(distance-7950) > 500 {
-		t.Fatalf("distance = %.0f, want approximately 7950", distance)
+func TestLagosAbuja(t *testing.T) {
+	d := Haversine(6.5244, 3.3792, 9.0765, 7.3986)
+	if math.Abs(d-526) > 5 {
+		t.Fatalf("distance = %.1f, want about 526", d)
 	}
 }
 
-func TestScore(t *testing.T) {
-	config := ScoringConfig{MaxScore: 5000, DistanceScaleM: 2000000}
-	if got := Score(0, 0, config); got != 5000 {
-		t.Fatalf("zero distance score = %d, want 5000", got)
+func TestScoringExamples(t *testing.T) {
+	s := Settings{MaxScore: 5000, DecayKM: 140, PerfectRadiusKM: 0.15, CluePenaltyPct: 12, MaxPenaltyPct: 60}
+	tests := []struct {
+		distance float64
+		clues    int
+		want     int
+	}{
+		{0.05, 0, 5000},
+		{15, 0, 4492},
+		{15, 2, 3414},
+		{150, 0, 1713},
+		{800, 0, 16},
 	}
-	if got := Score(0, 600, config); got != 4400 {
-		t.Fatalf("penalized score = %d, want 4400", got)
+	for _, tt := range tests {
+		if got := Score(tt.distance, tt.clues, s); got != tt.want {
+			t.Errorf("Score(%v, %d) = %d, want %d", tt.distance, tt.clues, got, tt.want)
+		}
 	}
 }

@@ -1,39 +1,37 @@
 package game
 
-import (
-	"math"
-)
+import "math"
 
-const earthRadiusMeters = 6371000.0
+const EarthRadiusKM = 6371.0088
 
-type ScoringConfig struct {
-	MaxScore       float64
-	DistanceScaleM float64
+type Settings struct {
+	MaxScore        float64
+	DecayKM         float64
+	PerfectRadiusKM float64
+	CluePenaltyPct  float64
+	MaxPenaltyPct   float64
 }
 
-func DefaultScoringConfig() ScoringConfig {
-	return ScoringConfig{MaxScore: 5000, DistanceScaleM: 2000000}
+func Haversine(aLat, aLng, bLat, bLng float64) float64 {
+	rad := math.Pi / 180
+	p1, p2 := aLat*rad, bLat*rad
+	dp := (bLat - aLat) * rad
+	dl := (bLng - aLng) * rad
+	h := math.Sin(dp/2)*math.Sin(dp/2) + math.Cos(p1)*math.Cos(p2)*math.Sin(dl/2)*math.Sin(dl/2)
+	return 2 * EarthRadiusKM * math.Atan2(math.Sqrt(h), math.Sqrt(1-h))
 }
 
-func HaversineDistanceMeters(lat1, lon1, lat2, lon2 float64) float64 {
-	toRadians := math.Pi / 180
-	phi1 := lat1 * toRadians
-	phi2 := lat2 * toRadians
-	deltaPhi := (lat2 - lat1) * toRadians
-	deltaLambda := (lon2 - lon1) * toRadians
-
-	a := math.Sin(deltaPhi/2)*math.Sin(deltaPhi/2) +
-		math.Cos(phi1)*math.Cos(phi2)*math.Sin(deltaLambda/2)*math.Sin(deltaLambda/2)
-	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
-	return earthRadiusMeters * c
-}
-
-func Score(distanceMeters float64, cluePenalty float64, config ScoringConfig) int {
-	if distanceMeters < 0 {
-		distanceMeters = 0
+func BaseScore(distance float64, settings Settings) int {
+	if distance <= settings.PerfectRadiusKM {
+		return int(math.Round(settings.MaxScore))
 	}
-	raw := config.MaxScore * math.Exp(-distanceMeters/config.DistanceScaleM)
-	score := math.Round(raw - cluePenalty)
+	return int(math.Round(settings.MaxScore * math.Exp(-distance/settings.DecayKM)))
+}
+
+func Score(distance float64, cluesRevealed int, settings Settings) int {
+	base := BaseScore(distance, settings)
+	penalty := math.Min(settings.MaxPenaltyPct, float64(cluesRevealed)*settings.CluePenaltyPct)
+	score := math.Round(float64(base) * (1 - penalty/100))
 	if score < 0 {
 		return 0
 	}

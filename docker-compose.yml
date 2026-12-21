@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:15-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-9geo}
       POSTGRES_USER: ${POSTGRES_USER:-9geo}

@@ -12,18 +12,18 @@ type Challenge = {
 
 type Round = {
   roundId: number;
-  roundNumber: number;
+  round: number;
   image: {
     type: string;
     source: string;
     attribution: string;
     provider: string;
   };
-  clues: Array<{ id: number; order: number; penalty: number; label: string }>;
+  clues: Array<{ level: number; label: string }>;
 };
 
 type Result = {
-  distanceMeters: number;
+  distanceKm: number;
   score: number;
   cluePenalty: number;
   answer: { latitude: number; longitude: number; name: string };
@@ -57,18 +57,23 @@ export default function ChallengePage() {
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
   const [cluesOpen, setCluesOpen] = useState(false);
+  const [roundNumber, setRoundNumber] = useState(1);
 
   useEffect(() => {
     async function load() {
       try {
-        const challengeResponse = await fetch(`${API_URL}/api/challenges/today`);
+        await fetch(`${API_URL}/api/auth/register`, {
+          method:"POST",
+          credentials:"include",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({email:`guest-${Date.now()}@9geo.local`,password:"9geo-demo",displayName:"Guest player"}),
+        });
+        const challengeResponse = await fetch(`${API_URL}/api/today`, { credentials:"include" });
         if (!challengeResponse.ok) throw new Error("Could not load today's challenge");
         const loadedChallenge = (await challengeResponse.json()) as Challenge;
         setChallenge(loadedChallenge);
 
-        const roundResponse = await fetch(
-          `${API_URL}/api/challenges/${loadedChallenge.id}/rounds/1`,
-        );
+        const roundResponse = await fetch(`${API_URL}/api/rounds/${roundNumber}`, { credentials:"include" });
         if (!roundResponse.ok) throw new Error("Could not load round");
         setRound((await roundResponse.json()) as Round);
       } catch (loadError) {
@@ -76,7 +81,7 @@ export default function ChallengePage() {
       }
     }
     void load();
-  }, []);
+  }, [roundNumber]);
 
   useEffect(() => {
     if (!mapContainer.current || map.current) return;
@@ -102,13 +107,13 @@ export default function ChallengePage() {
     };
   }, [result]);
 
-  async function revealClue(clueId: number) {
-    if (!round || revealedClues[clueId]) return;
-    const response = await fetch(`${API_URL}/api/rounds/${round.roundId}/clues/${clueId}`);
+  async function revealClue(level: number) {
+    if (!round || revealedClues[level]) return;
+    const response = await fetch(`${API_URL}/api/rounds/${round.round}/clues/${level}/reveal`, { method:"POST", credentials:"include" });
     if (!response.ok) throw new Error("Could not reveal clue");
     const clue = (await response.json()) as { text: string };
-    setRevealedClues((current) => ({ ...current, [clueId]: clue.text }));
-    setSelectedClues((current) => (current.includes(clueId) ? current : [...current, clueId]));
+    setRevealedClues((current) => ({ ...current, [level]: clue.text }));
+    setSelectedClues((current) => (current.includes(level) ? current : [...current, level]));
   }
 
   async function submitGuess() {
@@ -117,10 +122,11 @@ export default function ChallengePage() {
       return;
     }
     setError("");
-    const response = await fetch(`${API_URL}/api/rounds/${round.roundId}/guesses`, {
+    const response = await fetch(`${API_URL}/api/rounds/${round.round}/guess`, {
       method: "POST",
+      credentials:"include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: 1, latitude: guess.latitude, longitude: guess.longitude, clueIds: selectedClues }),
+      body: JSON.stringify({ latitude: guess.latitude, longitude: guess.longitude }),
     });
     const body = (await response.json()) as Result & { error?: string };
     if (!response.ok) {
@@ -147,7 +153,7 @@ export default function ChallengePage() {
     <main className="min-h-[100dvh] overflow-hidden bg-gameplay-surface text-gameplay-foreground">
       <header className="grid h-12 grid-cols-[1fr_auto_1fr] items-center border-b border-white/10 px-4">
         <a href="/" className="font-display text-lg">9geo</a>
-        <p className="mono text-xs">Round 1 of {challenge?.roundCount ?? 5}</p>
+        <p className="mono text-xs">Round {roundNumber} of {challenge?.roundCount ?? 5}</p>
         <p className="mono justify-self-end text-xs">Score {result?.score ?? 0}</p>
       </header>
       <div className="grid h-[calc(100dvh-48px)] gap-3 p-3 lg:grid-cols-[3fr_2fr] lg:gap-0 lg:p-0">
@@ -185,14 +191,14 @@ export default function ChallengePage() {
                 <div className="mb-2 rounded-card border border-border bg-card p-4 text-foreground shadow-soft">
                   <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Clues</p>
                   {round.clues.map((clue) => (
-                    <div key={clue.id} className="border-t border-border py-3 first:border-t-0">
+                    <div key={clue.level} className="border-t border-border py-3 first:border-t-0">
                       <button
                         className="flex w-full items-center justify-between gap-3 text-left"
-                        onClick={() => void revealClue(clue.id)}
+                          onClick={() => void revealClue(clue.level)}
                         disabled={Boolean(result)}
                       >
-                        <span className="text-sm">{revealedClues[clue.id] ?? clue.label}</span>
-                        <span className="mono rounded-full bg-accent/15 px-2 py-1 text-[10px] text-accent">-{clue.penalty}</span>
+                          <span className="text-sm">{revealedClues[clue.level] ?? clue.label}</span>
+                          <span className="mono rounded-full bg-accent/15 px-2 py-1 text-[10px] text-accent">-12%</span>
                       </button>
                     </div>
                   ))}
@@ -210,7 +216,21 @@ export default function ChallengePage() {
             <div className="absolute inset-x-3 bottom-20 z-20 rounded-card border border-border bg-card p-5 text-foreground shadow-soft">
               <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-text">{result.answer.name}</p>
               <p className="mono mt-2 text-4xl">{result.score}</p>
-              <p className="mono mt-1 text-sm text-muted-text">{(result.distanceMeters / 1000).toFixed(1)} km away</p>
+              <p className="mono mt-1 text-sm text-muted-text">{result.distanceKm.toFixed(1)} km away</p>
+              {roundNumber < (challenge?.roundCount ?? 5) && (
+                <button
+                  className="mt-4 h-11 w-full rounded-control bg-primary text-sm font-semibold text-primary-foreground"
+                  onClick={() => {
+                    setResult(null);
+                    setGuess(null);
+                    setRevealedClues({});
+                    setSelectedClues([]);
+                    setRoundNumber((current) => current + 1);
+                  }}
+                >
+                  Next round
+                </button>
+              )}
             </div>
           )}
           {error && <p className="absolute bottom-16 left-4 text-sm text-destructive">{error}</p>}
