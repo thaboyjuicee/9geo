@@ -18,13 +18,29 @@ export default function Home() {
             </div>
             <p className="mt-5 text-xs text-muted-text">5 rounds · about 4 minutes · free to play</p>
           </div>
-          <div className="relative h-[360px] overflow-hidden rounded-card border border-border bg-card shadow-soft">
-            <div className="absolute inset-0 dot-grid opacity-70" />
-            <div className="absolute left-10 top-24 h-px w-[360px] -rotate-[18deg] border-t border-dashed border-accent" />
-            <span className="absolute left-[82px] top-[118px] h-5 w-5 rounded-full border-4 border-card bg-primary shadow-soft" />
-            <span className="absolute right-[92px] top-[58px] h-5 w-5 rounded-full border-4 border-card bg-accent shadow-soft" />
-            <div className="absolute bottom-5 left-5 rounded-[8px] bg-card p-3 shadow-soft"><p className="text-[10px] text-muted-text">Distance</p><p className="mono text-sm">18.4 km</p></div>
-            <div className="absolute bottom-5 right-5 rounded-[8px] bg-card p-3 shadow-soft"><p className="text-[10px] text-muted-text">Round score</p><p className="mono text-sm">4,712</p></div>
+          <div className="relative">
+            <div className="absolute -inset-3 rounded-[2rem] bg-primary/5" aria-hidden="true" />
+            <div className="relative overflow-hidden rounded-[1.6rem] border border-border bg-card shadow-[0_24px_60px_-32px_hsl(197_39%_11%/0.35)]">
+              <svg viewBox="0 0 520 430" className="block h-auto w-full" role="img" aria-label="Map with two pins and a distance line">
+                <defs>
+                  <pattern id="hero-grid" width="26" height="26" patternUnits="userSpaceOnUse"><path d="M 26 0 L 0 0 0 26" fill="none" stroke="hsl(197 39% 11% / 0.07)" strokeWidth="1" /></pattern>
+                  <linearGradient id="hero-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="hsl(174 63% 23% / 0.10)" /><stop offset="100%" stopColor="hsl(174 63% 23% / 0.02)" /></linearGradient>
+                </defs>
+                <rect width="520" height="430" fill="hsl(40 33% 98%)" />
+                <rect width="520" height="430" fill="url(#hero-grid)" />
+                <path d="M-20 300 C 60 268 92 318 150 300 C 210 282 236 232 300 240 C 356 247 372 300 440 292 C 486 287 512 258 545 264" fill="none" stroke="hsl(197 39% 11% / 0.16)" strokeWidth="1.4" />
+                <path d="M-20 300 C 60 268 92 318 150 300 C 210 282 236 232 300 240 C 356 247 372 300 440 292 C 486 287 512 258 545 264 L 545 460 L -20 460 Z" fill="url(#hero-fade)" />
+                <path d="M120 -20 C 150 60 108 96 140 150 C 172 204 132 240 150 300" fill="none" stroke="hsl(197 39% 11% / 0.10)" strokeWidth="1.2" strokeDasharray="5 6" />
+                <path d="M168 246 C 224 168 296 154 352 178" fill="none" stroke="hsl(26 88% 56%)" strokeWidth="2" strokeDasharray="6 7" strokeLinecap="round" />
+                <g transform="translate(168 246)"><circle r="18" fill="hsl(26 88% 56% / 0.16)" /><circle r="7.5" fill="hsl(26 88% 56%)" stroke="hsl(40 33% 98%)" strokeWidth="3" /></g>
+                <g transform="translate(352 178)"><circle r="22" fill="hsl(174 63% 23% / 0.14)" /><path d="M0 -14 C -7.2 -14 -13 -8.2 -13 -1 C -13 8.4 0 20 0 20 C 0 20 13 8.4 13 -1 C 13 -8.2 7.2 -14 0 -14 Z" fill="hsl(174 63% 23%)" /><circle cy="-1" r="4.4" fill="hsl(40 33% 98%)" /></g>
+              </svg>
+              <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-background/90 px-4 py-3 backdrop-blur">
+                <div><p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Distance</p><p className="font-mono text-lg leading-tight">18.4 km</p></div>
+                <div className="h-8 w-px bg-border" aria-hidden="true" />
+                <div className="text-right"><p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Round score</p><p className="font-mono text-lg leading-tight text-primary">4,712</p></div>
+              </div>
+            </div>
           </div>
         </section>
 
