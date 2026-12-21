@@ -1,26 +1,93 @@
+@import "@fontsource/fraunces/600.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource-variable/jetbrains-mono";
+@import "maplibre-gl/dist/maplibre-gl.css";
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #F7F4EE;
+  --foreground: #0F1B20;
+  --card: #FFFFFF;
+  --muted: #EFEAE1;
+  --border: #E3DCD1;
+  --muted-text: #6B7671;
+  --primary: #157A6E;
+  --primary-foreground: #F7F4EE;
+  --accent: #F2762E;
+  --destructive: #C0362C;
+  --gameplay-surface: #0B161A;
+  --gameplay-foreground: #F2EFE9;
+  --radius-card: 14px;
+  --radius-control: 8px;
+  --shadow-soft: 0 1px 2px rgba(15,27,32,0.06);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-muted-text: var(--muted-text);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-destructive: var(--destructive);
+  --color-gameplay-surface: var(--gameplay-surface);
+  --color-gameplay-foreground: var(--gameplay-foreground);
+  --radius-card: var(--radius-card);
+  --radius-control: var(--radius-control);
+  --shadow-soft: var(--shadow-soft);
+  --font-sans: "Inter";
+  --font-display: "Fraunces";
+  --font-mono: "JetBrains Mono";
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--background);
 }
 
 body {
+  margin: 0;
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: "Inter", sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.font-display {
+  font-family: "Fraunces", serif;
+  letter-spacing: -0.025em;
+}
+
+.font-numerals,
+.mono {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabnular-nums;
+}
+
+.dot-grid {
+  background-image: radial-gradient(circle, rgba(15,27,32,0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
 }

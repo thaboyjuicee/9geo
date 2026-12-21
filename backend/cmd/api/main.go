@@ -22,9 +22,31 @@ func main() {
 	port := envOrDefault("PORT", "8080")
 	databaseURL := envOrDefault("DATABASE_URL", "postgres://9geo:9geo@localhost:5432/9geo?sslmode=disable")
 
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		log.Fatal(err)
+	}
+
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
-	router.GET("/healthz", healthHandler(databaseURL))
+	router.Use(func(c *gin.Context) {
+		c.Header("Access-Control-Allow-Origin", "*")
+		c.Header("Access-Control-Allow-Headers", "Content-Type")
+		c.Header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	})
+	router.GET("/healthz", healthHandler(pool))
+	registerAPIRoutes(router, pool)
 
 	server := &http.Server{
 		Addr:    ":" + port,
@@ -37,18 +59,10 @@ func main() {
 	}
 }
 
-func healthHandler(databaseURL string) gin.HandlerFunc {
+func healthHandler(pool *pgxpool.Pool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
-
-		pool, err := pgxpool.New(ctx, databaseURL)
-		if err != nil {
-			c.JSON(http.StatusServiceUnavailable, healthResponse{Status: "degraded", Database: "unavailable"})
-			return
-		}
-		defer pool.Close()
-
 		if err := pool.Ping(ctx); err != nil {
 			c.JSON(http.StatusServiceUnavailable, healthResponse{Status: "degraded", Database: "unavailable"})
 			return

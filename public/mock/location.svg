@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" role="img" aria-labelledby="title description">
+  <title id="title">Mock Lagos streetscape</title>
+  <desc id="description">A simple illustrative streetscape for 9geo development.</desc>
+  <rect width="1200" height="675" fill="#87ceeb"/>
+  <rect y="430" width="1200" height="245" fill="#d9d2bd"/>
+  <rect y="520" width="1200" height="155" fill="#555"/>
+  <rect x="80" y="180" width="260" height="250" fill="#eee8dc"/>
+  <rect x="860" y="210" width="250" height="220" fill="#d8c9af"/>
+  <rect x="130" y="250" width="55" height="90" fill="#6b8296"/>
+  <rect x="235" y="250" width="55" height="90" fill="#6b8296"/>
+  <rect x="910" y="275" width="60" height="155" fill="#6b8296"/>
+  <rect x="1000" y="275" width="60" height="155" fill="#6b8296"/>
+  <path d="M470 675 L560 430 L640 430 L730 675 Z" fill="#777"/>
+  <path d="M600 430 L600 675" stroke="#fff" stroke-width="12" stroke-dasharray="35 35"/>
+  <circle cx="1060" cy="120" r="55" fill="#ffd966"/>
+  <text x="600" y="80" text-anchor="middle" font-family="sans-serif" font-size="34" fill="#1f2937">9geo mock location</text>
+</svg>

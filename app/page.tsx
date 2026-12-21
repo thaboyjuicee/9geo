@@ -1,58 +1,26 @@
-type Health = {
-  status?: string;
-  database?: string;
-};
+import { HeroCard } from "@/components/hero-card";
+import { SiteHeader } from "@/components/site-header";
 
-export const instant = false;
-
-async function getBackendHealth(): Promise<Health | null> {
-  try {
-    const apiUrl = process.env.API_URL ?? "http://localhost:8080";
-    const response = await fetch(`${apiUrl}/healthz`, {
-      cache: "no-store",
-    });
-    if (!response.ok) {
-      return null;
-    }
-    return (await response.json()) as Health;
-  } catch {
-    return null;
-  }
-}
-
-export default async function Home() {
-  const health = await getBackendHealth();
-
+export default function Home() {
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center px-6 py-16">
-      <p className="mb-3 text-sm font-semibold uppercase tracking-[0.2em] text-emerald-700">
-        9geo
-      </p>
-      <h1 className="text-4xl font-semibold tracking-tight text-zinc-950">
-        Geography, one pin at a time.
-      </h1>
-      <p className="mt-4 max-w-xl text-lg leading-8 text-zinc-600">
-        Phase 1 foundation: Next.js frontend and Go API scaffold.
-      </p>
-      <section className="mt-10 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-        <h2 className="font-semibold text-zinc-900">Backend status</h2>
-        {health ? (
-          <dl className="mt-4 grid gap-2 text-sm text-zinc-600 sm:grid-cols-2">
-            <div>
-              <dt className="font-medium text-zinc-900">API</dt>
-              <dd>{health.status}</dd>
-            </div>
-            <div>
-              <dt className="font-medium text-zinc-900">Database</dt>
-              <dd>{health.database}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="mt-4 text-sm text-zinc-600">
-            Unavailable. Start PostgreSQL and the Go API.
-          </p>
-        )}
-      </section>
-    </main>
+    <>
+      <SiteHeader />
+      <main className="mx-auto w-full max-w-6xl px-5 py-8 sm:py-12">
+        <HeroCard />
+        <section className="grid gap-6 py-12 sm:grid-cols-3">
+          {[
+            ["01", "Look closely", "Study the location and decide what details are useful."],
+            ["02", "Choose a clue", "Reveal only what you need, knowing it changes the final score."],
+            ["03", "Place your pin", "Lock in a location and learn how close your instincts were."],
+          ].map(([number, title, copy]) => (
+            <article key={number} className="border-t border-border pt-4">
+              <p className="mono text-xs text-muted-text">{number}</p>
+              <h2 className="font-display mt-2 text-xl">{title}</h2>
+              <p className="mt-2 text-sm leading-6 text-muted-text">{copy}</p>
+            </article>
+          ))}
+        </section>
+      </main>
+    </>
   );
 }
