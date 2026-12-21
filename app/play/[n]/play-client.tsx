@@ -6,6 +6,17 @@ import * as maplibregl from "maplibre-gl";
 import { setWorkerUrl } from "maplibre-gl";
 import { mockLocations } from "@/mock/game";
 
+type RoundResult = { score: number; distance: number; clues: number };
+const RESULTS_KEY = "9geo-mock-results";
+
+function calculateDistance(a: {latitude:number;longitude:number}, b: {latitude:number;longitude:number}) {
+  const radians = (value:number) => value * Math.PI / 180;
+  const dLat = radians(b.latitude - a.latitude);
+  const dLng = radians(b.longitude - a.longitude);
+  const h = Math.sin(dLat/2)**2 + Math.cos(radians(a.latitude))*Math.cos(radians(b.latitude))*Math.sin(dLng/2)**2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1-h));
+}
+
 setWorkerUrl("/maplibre-gl-worker.mjs");
 
 export default function PlayRoundPage({ roundNumber }: { roundNumber: number }) {
@@ -22,6 +33,19 @@ export default function PlayRoundPage({ roundNumber }: { roundNumber: number }) 
   const [pending, setPending] = useState(false);
   const [cluesOpen, setCluesOpen] = useState(false);
   const [mapError, setMapError] = useState("");
+
+  useEffect(() => {
+    if (!Number.isInteger(roundNumber) || roundNumber < 1 || roundNumber > mockLocations.length) window.location.replace("/results");
+  }, [roundNumber]);
+
+  useEffect(() => {
+    if (!submitted || !guess) return;
+    const km = calculateDistance(guess, location);
+    const points = Math.max(0, Math.round(5000 * Math.exp(-km / 200) * (1 - revealed.length * 0.12)));
+    const saved: Record<string, RoundResult> = JSON.parse(localStorage.getItem(RESULTS_KEY) || "{}");
+    saved[String(roundNumber)] = { score: points, distance: km, clues: revealed.length };
+    localStorage.setItem(RESULTS_KEY, JSON.stringify(saved));
+  }, [submitted, guess, location, roundNumber, revealed.length]);
 
   useEffect(() => {
     setGuess(null);
@@ -131,8 +155,8 @@ export default function PlayRoundPage({ roundNumber }: { roundNumber: number }) 
     }, 500);
   }
 
-  const distance = submitted ? "18.4 km" : "";
-  const score = submitted ? "4,712" : "0";
+  const distance = submitted && guess ? `${calculateDistance(guess, location).toFixed(1)} km` : "";
+  const score = submitted && guess ? Math.max(0, Math.round(5000 * Math.exp(-calculateDistance(guess, location) / 200) * (1 - revealed.length * 0.12))).toLocaleString() : "0";
   const labels = ["Country", "Region", "City", "Detail"];
 
   return (
@@ -150,8 +174,7 @@ export default function PlayRoundPage({ roundNumber }: { roundNumber: number }) 
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={location.image} alt={location.description} className="h-full w-full object-cover" />
           <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_bottom,rgba(0,0,0,.25),transparent,rgba(0,0,0,.35))]" />
-          <div className="absolute left-3 top-3 rounded-full bg-black/55 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white backdrop-blur">Demo imagery</div>
-          <p className="absolute bottom-3 right-3 max-w-[60%] text-right font-mono text-[10px] text-white/75">Placeholder demo imagery · Demo content</p>
+          <p className="absolute bottom-3 right-3 max-w-[60%] text-right font-mono text-[10px] text-white/75">Photograph for this round</p>
         </section>
         <section className="relative h-[54vh] min-h-[360px] border-l border-white/10 lg:h-full lg:min-h-0">
           <div ref={mapContainer} className="h-full bg-[hsl(180_15%_88%)]" />
@@ -180,7 +203,7 @@ export default function PlayRoundPage({ roundNumber }: { roundNumber: number }) 
           )}
         </section>
       </div>
-      <div className="absolute bottom-4 left-4 z-20 w-[min(21rem,calc(100%-2rem))]">
+      <div className="fixed bottom-3 left-3 z-20 w-[min(21rem,calc(100%-1.5rem))] lg:absolute lg:bottom-4 lg:left-4 lg:w-[min(21rem,calc(60%-2rem))]">
         {cluesOpen && (
           <div className="mb-2 max-h-60 overflow-y-auto rounded-xl border border-white/15 bg-foreground/95 p-4 text-background shadow-2xl">
             <div className="flex justify-between font-mono text-[10px] uppercase tracking-[0.14em]"><span>Clues · {revealed.length} of 4 used</span><span className="text-accent">-{Math.min(60,revealed.length*12)}%</span></div>

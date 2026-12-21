@@ -1,19 +1,8 @@
-"use client";
-
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SiteHeader } from "@/components/site-header";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
-
-type Leader={rank:number;displayName:string;score:number};
+import { leaderboardMock } from "@/mock/game";
 
 export default function Home() {
-  const [leaders,setLeaders]=useState<Leader[]>([]);
-  useEffect(()=>{
-    fetch(`${API_URL}/api/leaderboard`).then(r=>r.ok?r.json():[]).then(setLeaders).catch(()=>setLeaders([]));
-  },[]);
-
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
@@ -69,8 +58,7 @@ export default function Home() {
         <section className="mx-auto grid max-w-[1120px] gap-10 px-5 py-20 md:grid-cols-[1fr_520px]">
           <div><p className="text-[11px] uppercase tracking-[0.12em] text-muted-text">Today</p><h2 className="font-display mt-3 text-4xl">Leaderboard</h2><p className="mt-4 text-sm text-muted-text">Everyone plays the same five locations. Sign in and your score lands here.</p></div>
           <div className="divide-y divide-border border-y border-border">
-            {leaders.slice(0,5).map(l=><div key={l.rank} className="grid grid-cols-[32px_1fr_auto] py-4 text-sm"><span className="text-muted-text">{l.rank}</span><span>{l.displayName}</span><span className="mono">{l.score.toLocaleString()}</span></div>)}
-            {!leaders.length && <p className="py-8 text-sm text-muted-text">No scores yet today.</p>}
+            {leaderboardMock.map((l,index)=><div key={l.name} className="grid grid-cols-[32px_1fr_auto] py-4 text-sm"><span className="text-muted-text">{index+1}</span><span>{l.name}</span><span className="mono">{l.score.toLocaleString()}</span></div>)}
           </div>
         </section>
       </main>

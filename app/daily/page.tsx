@@ -15,7 +15,7 @@ export default function DailyPage() {
           <h1 className="font-display mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">Today's challenge</h1>
           <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-muted-foreground">5 locations, chosen once for everyone playing today. Study each scene, place your pin, and take the points you earn.</p>
           <div className="mt-8 flex gap-3">
-            <Link href="/auth" className="h-12 rounded-full bg-primary px-6 leading-[48px] text-sm font-semibold text-primary-foreground">Sign in to play</Link>
+            <Link href="/play/1" className="h-12 rounded-full bg-primary px-6 leading-[48px] text-sm font-semibold text-primary-foreground">Play today's challenge</Link>
             <Link href="/leaderboard" className="h-12 rounded-full border border-input px-6 leading-[48px] text-sm font-semibold">Leaderboard</Link>
           </div>
           <dl className="mt-12 grid grid-cols-2 border-t border-border pt-5 sm:grid-cols-4">
