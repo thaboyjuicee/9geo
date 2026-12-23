@@ -74,6 +74,7 @@ func (s *Server) routes(r *gin.Engine) {
 	r.GET("/api/leaderboard", s.leaderboard)
 	r.POST("/api/auth/register", s.register)
 	r.POST("/api/auth/login", s.login)
+	r.POST("/api/guest/start", s.startGuest)
 	r.POST("/api/auth/logout", s.logout)
 	r.GET("/api/me", s.requireAuth(s.me))
 	r.GET("/api/me/challenge", s.requireAuth(s.meChallenge))
@@ -104,7 +105,35 @@ func (s *Server) requireAdmin(next gin.HandlerFunc) gin.HandlerFunc {
 
 func (s *Server) me(c *gin.Context) {
 	user := currentSession(c)
-	c.JSON(http.StatusOK, gin.H{"id": user.UserID, "email": user.Email, "role": user.Role})
+	var displayName string
+	var isGuest bool
+	if err := s.DB.QueryRow(`SELECT display_name,is_guest FROM users WHERE id=$1`, user.UserID).Scan(&displayName, &isGuest); err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Sign in required"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": user.UserID, "email": user.Email, "role": user.Role, "displayName": displayName, "isGuest": isGuest})
+}
+
+func (s *Server) startGuest(c *gin.Context) {
+	var in struct { DisplayName string `json:"displayName"` }
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Enter a display name"})
+		return
+	}
+	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	if len([]rune(in.DisplayName)) < 2 || len([]rune(in.DisplayName)) > 24 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Display name must be 2 to 24 characters"})
+		return
+	}
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil { c.JSON(500, gin.H{"error":"Could not start guest play"}); return }
+	email := "guest-" + hex.EncodeToString(random[:]) + "@guest.9geo.invalid"
+	var id int64
+	err := s.DB.QueryRow(`INSERT INTO users(email,password_hash,display_name,is_guest,guest_expires_at) VALUES($1,'!', $2,TRUE,NOW()+INTERVAL '7 days') RETURNING id`, email, in.DisplayName).Scan(&id)
+	if err != nil { c.JSON(500, gin.H{"error":"Could not start guest play"}); return }
+	if cookie, err := c.Cookie("9geo_session"); err == nil { s.Sessions.Delete(cookie) }
+	s.setSession(c, session{UserID:id, Email:email, Role:"player"})
+	c.JSON(http.StatusCreated, gin.H{"displayName":in.DisplayName,"isGuest":true})
 }
 
 func (s *Server) health(c *gin.Context) {
@@ -147,17 +176,44 @@ func (s *Server) register(c *gin.Context) {
 		return
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
-	if in.DisplayName == "" {
-		in.DisplayName = in.Email
-	}
+	cookie, _ := c.Cookie("9geo_session")
+	guest, hasGuest := s.Sessions.Get(cookie)
+	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
+	if err != nil { c.JSON(500, gin.H{"error":"Could not create account"}); return }
+	defer tx.Rollback()
 	var id int64
-	err := s.DB.QueryRow(`INSERT INTO users(email,password_hash,display_name) VALUES($1,$2,$3) RETURNING id`, in.Email, string(hash), in.DisplayName).Scan(&id)
+	if hasGuest {
+		var isGuest bool
+		var previousName string
+		if err := tx.QueryRow(`SELECT is_guest,display_name FROM users WHERE id=$1 FOR UPDATE`, guest.UserID).Scan(&isGuest,&previousName); err != nil || !isGuest {
+			hasGuest = false
+		} else if strings.TrimSpace(in.DisplayName)=="" { in.DisplayName=previousName }
+	}
+	if strings.TrimSpace(in.DisplayName)=="" { in.DisplayName=in.Email }
+	err = tx.QueryRow(`INSERT INTO users(email,password_hash,display_name) VALUES($1,$2,$3) RETURNING id`, strings.TrimSpace(in.Email), string(hash), strings.TrimSpace(in.DisplayName)).Scan(&id)
+	if err == nil && hasGuest { err = claimGuestData(tx, guest.UserID, id) }
+	if err == nil && hasGuest { _, err = tx.Exec(`DELETE FROM users WHERE id=$1`, guest.UserID) }
 	if err != nil {
 		c.JSON(409, gin.H{"error": "An account with that email already exists"})
 		return
 	}
-	s.setSession(c, session{UserID: id, Email: in.Email, Role: "player"})
+	if err := tx.Commit(); err != nil { c.JSON(500, gin.H{"error":"Could not finish account creation"}); return }
+	if hasGuest { s.Sessions.Delete(cookie) }
+	s.setSession(c, session{UserID: id, Email: strings.TrimSpace(in.Email), Role: "player"})
 	c.JSON(201, gin.H{"id": id, "email": in.Email, "displayName": in.DisplayName})
+}
+
+func claimGuestData(tx *sql.Tx, guestID, userID int64) error {
+	queries := []string{
+		`DELETE FROM challenge_results WHERE user_id=$1`,
+		`DELETE FROM player_attempts g WHERE g.user_id=$1 AND EXISTS(SELECT 1 FROM player_attempts a WHERE a.user_id=$2 AND a.round_id=g.round_id)`,
+		`UPDATE player_attempts SET user_id=$2 WHERE user_id=$1`,
+		`DELETE FROM clue_reveals g WHERE g.user_id=$1 AND EXISTS(SELECT 1 FROM clue_reveals a WHERE a.user_id=$2 AND a.round_id=g.round_id AND a.clue_level=g.clue_level)`,
+		`UPDATE clue_reveals SET user_id=$2 WHERE user_id=$1`,
+		`INSERT INTO challenge_results(challenge_id,user_id,display_name,total_score,total_distance_km,rounds_played,completed_at) SELECT pa.challenge_id,$2,u.display_name,SUM(pa.score),SUM(pa.distance_km),COUNT(*),CASE WHEN COUNT(*)=dc.round_count THEN NOW() ELSE NULL END FROM player_attempts pa JOIN users u ON u.id=$2 JOIN daily_challenges dc ON dc.id=pa.challenge_id WHERE pa.user_id=$2 GROUP BY pa.challenge_id,u.display_name,dc.round_count ON CONFLICT(challenge_id,user_id) DO UPDATE SET display_name=EXCLUDED.display_name,total_score=EXCLUDED.total_score,total_distance_km=EXCLUDED.total_distance_km,rounds_played=EXCLUDED.rounds_played,completed_at=EXCLUDED.completed_at`,
+	}
+	for _, query := range queries { if _, err := tx.Exec(query, guestID,userID); err != nil { return err } }
+	return nil
 }
 
 func (s *Server) login(c *gin.Context) {
@@ -385,12 +441,11 @@ total_distance_km=EXCLUDED.total_distance_km,rounds_played=EXCLUDED.rounds_playe
 
 func (s *Server) leaderboard(c *gin.Context) {
 	rows, err := s.DB.Query(`
-SELECT u.display_name, COALESCE(SUM(pa.score),0), COALESCE(SUM(pa.distance_km),0)
-FROM users u JOIN player_attempts pa ON pa.user_id=u.id
-JOIN daily_challenges dc ON dc.id=pa.challenge_id
-WHERE dc.challenge_date=CURRENT_DATE
-GROUP BY u.id,u.display_name
-ORDER BY SUM(pa.score) DESC LIMIT 50`)
+SELECT cr.display_name, cr.total_score, cr.total_distance_km
+FROM challenge_results cr JOIN users u ON u.id=cr.user_id
+JOIN daily_challenges dc ON dc.id=cr.challenge_id
+WHERE dc.challenge_date=CURRENT_DATE AND u.is_guest=FALSE AND cr.completed_at IS NOT NULL
+ORDER BY cr.total_score DESC LIMIT 50`)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Could not load leaderboard"})
 		return

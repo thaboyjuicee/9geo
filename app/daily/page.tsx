@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Lightbulb, MapPin, Trophy, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { SiteHeader } from "@/components/site-header";
@@ -18,13 +19,22 @@ const stats: { Icon: LucideIcon; label: string; value: (challenge: Challenge | n
 ];
 
 export default function DailyPage() {
+  const router = useRouter();
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [leaders, setLeaders] = useState<Leader[]>([]);
   const [error, setError] = useState("");
+  const [signedIn, setSignedIn] = useState(false);
+  const [showGuestForm, setShowGuestForm] = useState(false);
+  const [guestName, setGuestName] = useState("");
+  const [guestError, setGuestError] = useState("");
+  const [starting, setStarting] = useState(false);
   useEffect(() => {
     api<Challenge>("/api/today").then(setChallenge).catch(cause => setError(cause.message));
     api<Leader[]>("/api/leaderboard").then(setLeaders).catch(() => setLeaders([]));
+    api("/api/me").then(()=>setSignedIn(true)).catch(()=>setSignedIn(false));
   }, []);
+  function startPlay() { if (signedIn) router.push("/play/1"); else setShowGuestForm(true); }
+  async function startGuest(event: FormEvent) { event.preventDefault(); setStarting(true); setGuestError(""); try { await api("/api/guest/start",{method:"POST",body:JSON.stringify({displayName:guestName})}); router.push("/play/1"); } catch (cause) { setGuestError(cause instanceof Error?cause.message:"Could not start guest play"); } finally { setStarting(false); } }
 
   return <div className="min-h-screen bg-background"><SiteHeader /><main className="mx-auto grid max-w-6xl gap-12 px-5 py-12 md:grid-cols-[1.1fr_0.9fr] md:py-16">
     <section><p className="inline-flex rounded-full border border-border bg-card px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{challenge?.date ?? "Daily challenge"}</p><h1 className="font-display mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">{challenge?.title ?? "Today’s challenge"}</h1><p className="mt-5 max-w-xl text-[17px] leading-relaxed text-muted-foreground">{challenge ? `${challenge.roundCount} locations, chosen once for everyone playing today. Study each scene, place your pin, and take the points you earn.` : error || "Loading today’s challenge…"}</p><div className="mt-8 flex gap-3"><Link href="/play/1" className="h-12 rounded-full bg-primary px-6 leading-[48px] text-sm font-semibold text-primary-foreground">Play today&apos;s challenge</Link><Link href="/leaderboard" className="h-12 rounded-full border border-input px-6 leading-[48px] text-sm font-semibold">Leaderboard</Link></div><dl className="mt-12 grid grid-cols-2 border-t border-border pt-5 sm:grid-cols-4">{stats.map(({ Icon, label, value }) => <div key={label} className="py-3"><dt className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground"><Icon className="h-3.5 w-3.5" />{label}</dt><dd className="font-display mt-2 text-3xl">{value(challenge, leaders)}</dd></div>)}</dl></section>
