@@ -4,5 +4,5 @@ export const instant = false;
 
 export default async function Page({ params }: { params: Promise<{ n: string }> }) {
   const { n } = await params;
-  return <PlayRoundPage roundNumber={Number(n || "1")} />;
+  return <PlayRoundPage key={n} roundNumber={Number(n || "1")} />;
 }

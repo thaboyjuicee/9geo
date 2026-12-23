@@ -22,6 +22,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgres://9geo:9geo@postgres:5432/9geo?sslmode=disable}
       PORT: 8080
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@9geo.local}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-9geo-admin}
     ports:
       - "8080:8080"
     depends_on:

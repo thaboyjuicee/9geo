@@ -20,7 +20,7 @@ export default function Home() {
             <h1 className="font-display mt-6 max-w-xl text-6xl leading-[0.95] md:text-7xl">Look closer.<br/>Guess where.</h1>
             <p className="mt-7 max-w-xl text-lg leading-8 text-muted-text">Five photographs from five real places. Study the details, place your pin on the map, and see how close you land. Same locations for everyone, every day.</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link href="/daily" className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground">Play today's challenge →</Link>
+              <Link href="/daily" className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground">Play today&apos;s challenge →</Link>
               <Link href="/leaderboard" className="rounded-[8px] border border-border bg-card px-6 py-3 text-sm font-semibold">See the leaderboard</Link>
             </div>
             <p className="mt-5 text-xs text-muted-text">5 rounds · about 4 minutes · free to play</p>

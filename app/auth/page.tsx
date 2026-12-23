@@ -23,7 +23,7 @@ export default function AuthPage() {
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-16">
       <Link href="/" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-primary">9geo</Link>
       <h1 className="font-display mt-3 text-4xl">Welcome back</h1>
-      <p className="mt-4 text-sm leading-6 text-muted-foreground">Sign in to play today's challenge and save your scores.</p>
+      <p className="mt-4 text-sm leading-6 text-muted-foreground">Sign in to play today&apos;s challenge and save your scores.</p>
       <form onSubmit={submit} className="mt-8 space-y-4">
         {mode === "register" && <label className="block text-sm font-medium">Display name<input required value={displayName} onChange={event=>setDisplayName(event.target.value)} className="mt-2 h-11 w-full rounded-control border border-border bg-card px-3" /></label>}
         <label className="block text-sm font-medium">Email<input required type="email" value={email} onChange={event=>setEmail(event.target.value)} className="mt-2 h-11 w-full rounded-control border border-border bg-card px-3" /></label>

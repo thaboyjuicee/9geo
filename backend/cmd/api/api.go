@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,6 +83,7 @@ func (s *Server) routes(r *gin.Engine) {
 	r.GET("/api/results", s.requireAuth(s.results))
 	r.GET("/api/admin/locations", s.requireAdmin(s.adminLocations))
 	r.POST("/api/admin/locations", s.requireAdmin(s.adminCreateLocation))
+	r.POST("/api/admin/content", s.requireAdmin(s.adminCreateLocationContent))
 	r.GET("/api/admin/challenges", s.requireAdmin(s.adminChallenges))
 	r.POST("/api/admin/challenges", s.requireAdmin(s.adminCreateChallenge))
 	r.POST("/api/admin/location-images", s.requireAdmin(s.adminCreateLocationImage))
@@ -464,6 +466,73 @@ func (s *Server) adminCreateLocation(c *gin.Context) {
 	c.JSON(201, gin.H{"id": id})
 }
 
+func (s *Server) adminCreateLocationContent(c *gin.Context) {
+	var in struct {
+		Name        string  `json:"name"`
+		Country     string  `json:"country"`
+		Region      string  `json:"region"`
+		City        string  `json:"city"`
+		Difficulty  string  `json:"difficulty"`
+		Category    string  `json:"category"`
+		Latitude    float64 `json:"latitude"`
+		Longitude   float64 `json:"longitude"`
+		ImageURL    string  `json:"imageUrl"`
+		Provider    string  `json:"provider"`
+		Attribution string  `json:"attribution"`
+		License     string  `json:"license"`
+		Clues       []struct {
+			Label string `json:"label"`
+			Text  string `json:"text"`
+		} `json:"clues"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Country) == "" || strings.TrimSpace(in.ImageURL) == "" || in.Latitude < -90 || in.Latitude > 90 || in.Longitude < -180 || in.Longitude > 180 || len(in.Clues) != 4 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Provide a name, country, valid coordinates, image URL, and four clues"})
+		return
+	}
+	if in.Difficulty != "easy" && in.Difficulty != "medium" && in.Difficulty != "hard" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Difficulty must be easy, medium, or hard"})
+		return
+	}
+	for _, clue := range in.Clues {
+		if strings.TrimSpace(clue.Label) == "" || strings.TrimSpace(clue.Text) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "All four clue labels and texts are required"})
+			return
+		}
+	}
+	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not start location creation"})
+		return
+	}
+	defer tx.Rollback()
+	var id int64
+	err = tx.QueryRow(`INSERT INTO locations(name,country,region,city,latitude,longitude,difficulty,category,verification_status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'verified') RETURNING id`, strings.TrimSpace(in.Name), strings.TrimSpace(in.Country), strings.TrimSpace(in.Region), strings.TrimSpace(in.City), in.Latitude, in.Longitude, in.Difficulty, strings.TrimSpace(in.Category)).Scan(&id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not create location"})
+		return
+	}
+	provider := strings.TrimSpace(in.Provider)
+	if provider == "" {
+		provider = "external"
+	}
+	_, err = tx.Exec(`INSERT INTO location_images(location_id,provider,kind,url,attribution,license,is_primary) VALUES($1,$2,'static',$3,$4,$5,true)`, id, provider, strings.TrimSpace(in.ImageURL), strings.TrimSpace(in.Attribution), strings.TrimSpace(in.License))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save image details"})
+		return
+	}
+	for index, clue := range in.Clues {
+		if _, err = tx.Exec(`INSERT INTO location_clues(location_id,level,label,text) VALUES($1,$2,$3,$4)`, id, index+1, strings.TrimSpace(clue.Label), strings.TrimSpace(clue.Text)); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save clues"})
+			return
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save location content"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"id": id})
+}
+
 func (s *Server) adminChallenges(c *gin.Context) {
 	rows, err := s.DB.Query(`SELECT id,challenge_date::text,title,round_count,status,source FROM daily_challenges ORDER BY challenge_date DESC`)
 	if err != nil {
@@ -484,13 +553,14 @@ func (s *Server) adminChallenges(c *gin.Context) {
 
 func (s *Server) adminCreateChallenge(c *gin.Context) {
 	var in struct {
-		Date       string `json:"date"`
-		Title      string `json:"title"`
-		RoundCount int    `json:"roundCount"`
-		Status     string `json:"status"`
-		Source     string `json:"source"`
+		Date        string  `json:"date"`
+		Title       string  `json:"title"`
+		RoundCount  int     `json:"roundCount"`
+		Status      string  `json:"status"`
+		Source      string  `json:"source"`
+		LocationIDs []int64 `json:"locationIds"`
 	}
-	if err := c.ShouldBindJSON(&in); err != nil || in.RoundCount < 1 || in.RoundCount > 5 {
+	if err := c.ShouldBindJSON(&in); err != nil || strings.TrimSpace(in.Date) == "" || strings.TrimSpace(in.Title) == "" || (in.Status != "" && in.Status != "draft" && in.Status != "published") || in.RoundCount < 1 || in.RoundCount > 5 {
 		c.JSON(400, gin.H{"error": "A valid challenge is required"})
 		return
 	}
@@ -500,10 +570,38 @@ func (s *Server) adminCreateChallenge(c *gin.Context) {
 	if in.Source == "" {
 		in.Source = "manual"
 	}
+	if len(in.LocationIDs) != in.RoundCount {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Select one location for every round"})
+		return
+	}
+	seen := map[int64]bool{}
+	for _, id := range in.LocationIDs {
+		if id < 1 || seen[id] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Challenge locations must be valid and unique"})
+			return
+		}
+		seen[id] = true
+	}
+	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not start challenge creation"})
+		return
+	}
+	defer tx.Rollback()
 	var id int64
-	err := s.DB.QueryRow(`INSERT INTO daily_challenges(challenge_date,title,round_count,status,source) VALUES($1,$2,$3,$4,$5) RETURNING id`, in.Date, in.Title, in.RoundCount, in.Status, in.Source).Scan(&id)
+	err = tx.QueryRow(`INSERT INTO daily_challenges(challenge_date,title,round_count,status,source) VALUES($1,$2,$3,$4,$5) RETURNING id`, in.Date, in.Title, in.RoundCount, in.Status, in.Source).Scan(&id)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Could not create challenge"})
+		return
+	}
+	for index, locationID := range in.LocationIDs {
+		if _, err := tx.Exec(`INSERT INTO challenge_rounds(challenge_id,location_id,round_number) VALUES($1,$2,$3)`, id, locationID, index+1); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Could not assign a selected location to a round"})
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save challenge"})
 		return
 	}
 	c.JSON(201, gin.H{"id": id})
@@ -581,7 +679,7 @@ func ensureDailyChallenge(db *sql.DB) {
 		log.Printf("Could not ensure today's challenge: %v", err)
 		return
 	}
-	_, err = tx.Exec(`INSERT INTO challenge_rounds(challenge_id,location_id,round_number) SELECT $1, ranked.id, ranked.round_number FROM (SELECT l.id, ((SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1) + ROW_NUMBER() OVER (ORDER BY l.id))::int AS round_number FROM locations l WHERE NOT EXISTS (SELECT 1 FROM challenge_rounds existing WHERE existing.challenge_id=$1 AND existing.location_id=l.id) ORDER BY l.id LIMIT GREATEST(0,5-(SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1))) ranked ON CONFLICT(challenge_id,round_number) DO NOTHING`, challengeID)
+	_, err = tx.Exec(`INSERT INTO challenge_rounds(challenge_id,location_id,round_number) SELECT $1, ranked.id, ranked.round_number FROM (SELECT l.id, ((SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1) + ROW_NUMBER() OVER (ORDER BY l.id))::int AS round_number FROM locations l WHERE NOT EXISTS (SELECT 1 FROM challenge_rounds existing WHERE existing.challenge_id=$1 AND existing.location_id=l.id) ORDER BY l.id LIMIT GREATEST(0,(SELECT round_count FROM daily_challenges WHERE id=$1)-(SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1))) ranked ON CONFLICT(challenge_id,round_number) DO NOTHING`, challengeID)
 	if err != nil {
 		log.Printf("Could not populate today's challenge: %v", err)
 		return

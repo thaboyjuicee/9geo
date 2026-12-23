@@ -2,15 +2,32 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { MapPin, Trophy, Lightbulb, Users } from "lucide-react";
+import { Lightbulb, MapPin, Trophy, Users } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { api } from "@/lib/api";
 
-type Challenge = { id:number; title:string; date:string; roundCount:number };
-type Leader = { rank:number; displayName:string; score:number };
+type Challenge = { id: number; title: string; date: string; roundCount: number };
+type Leader = { rank: number; displayName: string; score: number };
+const stats: { Icon: LucideIcon; label: string; value: (challenge: Challenge | null, leaders: Leader[]) => string }[] = [
+  { Icon: MapPin, label: "Rounds", value: challenge => String(challenge?.roundCount ?? 5) },
+  { Icon: Trophy, label: "Max per round", value: () => "5,000" },
+  { Icon: Lightbulb, label: "Per clue", value: () => "-12%" },
+  { Icon: Users, label: "Players", value: (_, leaders) => String(leaders.length) },
+];
+
 export default function DailyPage() {
-  const [challenge,setChallenge]=useState<Challenge|null>(null); const [leaders,setLeaders]=useState<Leader[]>([]); const [error,setError]=useState("");
-  useEffect(()=>{ api<Challenge>("/api/today").then(setChallenge).catch(e=>setError(e.message)); api<Leader[]>("/api/leaderboard").then(setLeaders).catch(()=>setLeaders([])); },[]);
-  return <div className="min-h-screen bg-background"><SiteHeader/><main className="mx-auto grid max-w-6xl gap-12 px-5 py-12 md:grid-cols-[1.1fr_0.9fr] md:py-16"><section><p className="inline-flex rounded-full border border-border bg-card px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{challenge?.date ?? "Daily challenge"}</p><h1 className="font-display mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">{challenge?.title ?? "Today's challenge"}</h1><p className="mt-5 max-w-xl text-[17px] leading-relaxed text-muted-foreground">{challenge ? `${challenge.roundCount} locations, chosen once for everyone playing today. Study each scene, place your pin, and take the points you earn.` : error || "Loading today's challenge…"}</p><div className="mt-8 flex gap-3"><Link href="/play/1" className="h-12 rounded-full bg-primary px-6 leading-[48px] text-sm font-semibold text-primary-foreground">Play today's challenge</Link><Link href="/leaderboard" className="h-12 rounded-full border border-input px-6 leading-[48px] text-sm font-semibold">Leaderboard</Link></div><dl className="mt-12 grid grid-cols-2 border-t border-border pt-5 sm:grid-cols-4">{[[MapPin,"Rounds",String(challenge?.roundCount??5)],[Trophy,"Max per round","5,000"],[Lightbulb,"Per clue","-12%"],[Users,"Players",String(leaders.length)]].map(([Icon,label,value]:any)=><div key={label} className="py-3"><dt className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground"><Icon className="h-3.5 w-3.5"/>{label}</dt><dd className="font-display mt-2 text-3xl">{value}</dd></div>)}</dl></section><aside className="h-fit rounded-[14px] border border-border bg-card p-6 shadow-soft"><div className="flex items-center justify-between"><h2 className="font-display text-xl">Today's top players</h2><Link href="/leaderboard" className="text-xs text-muted-foreground">All</Link></div><div className="mt-5 divide-y divide-border">{leaders.slice(0,5).map(row=><div key={row.rank} className="grid grid-cols-[24px_1fr_auto] py-4 text-sm"><span className="font-mono text-muted-foreground">{row.rank}</span><span>{row.displayName}</span><span className="font-mono tabular-nums">{row.score.toLocaleString()}</span></div>)}{!leaders.length&&<p className="py-5 text-sm text-muted-foreground">No scores posted yet.</p>}</div><p className="mt-4 bg-secondary/70 p-4 text-xs leading-5 text-muted-foreground">Points fall off with distance from the true spot. Revealing a clue costs a slice of the round's maximum.</p></aside></main><SiteFooter/></div>;
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const [leaders, setLeaders] = useState<Leader[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<Challenge>("/api/today").then(setChallenge).catch(cause => setError(cause.message));
+    api<Leader[]>("/api/leaderboard").then(setLeaders).catch(() => setLeaders([]));
+  }, []);
+
+  return <div className="min-h-screen bg-background"><SiteHeader /><main className="mx-auto grid max-w-6xl gap-12 px-5 py-12 md:grid-cols-[1.1fr_0.9fr] md:py-16">
+    <section><p className="inline-flex rounded-full border border-border bg-card px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{challenge?.date ?? "Daily challenge"}</p><h1 className="font-display mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">{challenge?.title ?? "Today’s challenge"}</h1><p className="mt-5 max-w-xl text-[17px] leading-relaxed text-muted-foreground">{challenge ? `${challenge.roundCount} locations, chosen once for everyone playing today. Study each scene, place your pin, and take the points you earn.` : error || "Loading today’s challenge…"}</p><div className="mt-8 flex gap-3"><Link href="/play/1" className="h-12 rounded-full bg-primary px-6 leading-[48px] text-sm font-semibold text-primary-foreground">Play today&apos;s challenge</Link><Link href="/leaderboard" className="h-12 rounded-full border border-input px-6 leading-[48px] text-sm font-semibold">Leaderboard</Link></div><dl className="mt-12 grid grid-cols-2 border-t border-border pt-5 sm:grid-cols-4">{stats.map(({ Icon, label, value }) => <div key={label} className="py-3"><dt className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground"><Icon className="h-3.5 w-3.5" />{label}</dt><dd className="font-display mt-2 text-3xl">{value(challenge, leaders)}</dd></div>)}</dl></section>
+    <aside className="h-fit rounded-[14px] border border-border bg-card p-6 shadow-soft"><div className="flex items-center justify-between"><h2 className="font-display text-xl">Today&apos;s top players</h2><Link href="/leaderboard" className="text-xs text-muted-foreground">All</Link></div><div className="mt-5 divide-y divide-border">{leaders.slice(0, 5).map(row => <div key={row.rank} className="grid grid-cols-[24px_1fr_auto] py-4 text-sm"><span className="font-mono text-muted-foreground">{row.rank}</span><span>{row.displayName}</span><span className="font-mono tabular-nums">{row.score.toLocaleString()}</span></div>)}{!leaders.length && <p className="py-5 text-sm text-muted-foreground">No scores posted yet.</p>}</div><p className="mt-4 bg-secondary/70 p-4 text-xs leading-5 text-muted-foreground">Points fall off with distance from the true spot. Revealing a clue costs a slice of the round&apos;s maximum.</p></aside>
+  </main><SiteFooter /></div>;
 }
