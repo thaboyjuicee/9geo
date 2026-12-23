@@ -115,7 +115,9 @@ func (s *Server) me(c *gin.Context) {
 }
 
 func (s *Server) startGuest(c *gin.Context) {
-	var in struct { DisplayName string `json:"displayName"` }
+	var in struct {
+		DisplayName string `json:"displayName"`
+	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Enter a display name"})
 		return
@@ -126,14 +128,22 @@ func (s *Server) startGuest(c *gin.Context) {
 		return
 	}
 	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil { c.JSON(500, gin.H{"error":"Could not start guest play"}); return }
+	if _, err := rand.Read(random[:]); err != nil {
+		c.JSON(500, gin.H{"error": "Could not start guest play"})
+		return
+	}
 	email := "guest-" + hex.EncodeToString(random[:]) + "@guest.9geo.invalid"
 	var id int64
 	err := s.DB.QueryRow(`INSERT INTO users(email,password_hash,display_name,is_guest,guest_expires_at) VALUES($1,'!', $2,TRUE,NOW()+INTERVAL '7 days') RETURNING id`, email, in.DisplayName).Scan(&id)
-	if err != nil { c.JSON(500, gin.H{"error":"Could not start guest play"}); return }
-	if cookie, err := c.Cookie("9geo_session"); err == nil { s.Sessions.Delete(cookie) }
-	s.setSession(c, session{UserID:id, Email:email, Role:"player"})
-	c.JSON(http.StatusCreated, gin.H{"displayName":in.DisplayName,"isGuest":true})
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not start guest play"})
+		return
+	}
+	if cookie, err := c.Cookie("9geo_session"); err == nil {
+		s.Sessions.Delete(cookie)
+	}
+	s.setSession(c, session{UserID: id, Email: email, Role: "player"})
+	c.JSON(http.StatusCreated, gin.H{"displayName": in.DisplayName, "isGuest": true})
 }
 
 func (s *Server) health(c *gin.Context) {
@@ -179,26 +189,42 @@ func (s *Server) register(c *gin.Context) {
 	cookie, _ := c.Cookie("9geo_session")
 	guest, hasGuest := s.Sessions.Get(cookie)
 	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
-	if err != nil { c.JSON(500, gin.H{"error":"Could not create account"}); return }
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not create account"})
+		return
+	}
 	defer tx.Rollback()
 	var id int64
 	if hasGuest {
 		var isGuest bool
 		var previousName string
-		if err := tx.QueryRow(`SELECT is_guest,display_name FROM users WHERE id=$1 FOR UPDATE`, guest.UserID).Scan(&isGuest,&previousName); err != nil || !isGuest {
+		if err := tx.QueryRow(`SELECT is_guest,display_name FROM users WHERE id=$1 FOR UPDATE`, guest.UserID).Scan(&isGuest, &previousName); err != nil || !isGuest {
 			hasGuest = false
-		} else if strings.TrimSpace(in.DisplayName)=="" { in.DisplayName=previousName }
+		} else if strings.TrimSpace(in.DisplayName) == "" {
+			in.DisplayName = previousName
+		}
 	}
-	if strings.TrimSpace(in.DisplayName)=="" { in.DisplayName=in.Email }
+	if strings.TrimSpace(in.DisplayName) == "" {
+		in.DisplayName = in.Email
+	}
 	err = tx.QueryRow(`INSERT INTO users(email,password_hash,display_name) VALUES($1,$2,$3) RETURNING id`, strings.TrimSpace(in.Email), string(hash), strings.TrimSpace(in.DisplayName)).Scan(&id)
-	if err == nil && hasGuest { err = claimGuestData(tx, guest.UserID, id) }
-	if err == nil && hasGuest { _, err = tx.Exec(`DELETE FROM users WHERE id=$1`, guest.UserID) }
+	if err == nil && hasGuest {
+		err = claimGuestData(tx, guest.UserID, id)
+	}
+	if err == nil && hasGuest {
+		_, err = tx.Exec(`DELETE FROM users WHERE id=$1`, guest.UserID)
+	}
 	if err != nil {
 		c.JSON(409, gin.H{"error": "An account with that email already exists"})
 		return
 	}
-	if err := tx.Commit(); err != nil { c.JSON(500, gin.H{"error":"Could not finish account creation"}); return }
-	if hasGuest { s.Sessions.Delete(cookie) }
+	if err := tx.Commit(); err != nil {
+		c.JSON(500, gin.H{"error": "Could not finish account creation"})
+		return
+	}
+	if hasGuest {
+		s.Sessions.Delete(cookie)
+	}
 	s.setSession(c, session{UserID: id, Email: strings.TrimSpace(in.Email), Role: "player"})
 	c.JSON(201, gin.H{"id": id, "email": in.Email, "displayName": in.DisplayName})
 }
@@ -212,7 +238,11 @@ func claimGuestData(tx *sql.Tx, guestID, userID int64) error {
 		`UPDATE clue_reveals SET user_id=$2 WHERE user_id=$1`,
 		`INSERT INTO challenge_results(challenge_id,user_id,display_name,total_score,total_distance_km,rounds_played,completed_at) SELECT pa.challenge_id,$2,u.display_name,SUM(pa.score),SUM(pa.distance_km),COUNT(*),CASE WHEN COUNT(*)=dc.round_count THEN NOW() ELSE NULL END FROM player_attempts pa JOIN users u ON u.id=$2 JOIN daily_challenges dc ON dc.id=pa.challenge_id WHERE pa.user_id=$2 GROUP BY pa.challenge_id,u.display_name,dc.round_count ON CONFLICT(challenge_id,user_id) DO UPDATE SET display_name=EXCLUDED.display_name,total_score=EXCLUDED.total_score,total_distance_km=EXCLUDED.total_distance_km,rounds_played=EXCLUDED.rounds_played,completed_at=EXCLUDED.completed_at`,
 	}
-	for _, query := range queries { if _, err := tx.Exec(query, guestID,userID); err != nil { return err } }
+	for _, query := range queries {
+		if _, err := tx.Exec(query, guestID, userID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -881,4 +911,3 @@ func ensureAdmin(db *sql.DB) {
 		log.Printf("Initial admin created: %s / %s", email, password)
 	}
 }
-
