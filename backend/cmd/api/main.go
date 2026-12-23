@@ -34,6 +34,7 @@ func main() {
 
 	server := &Server{DB: db, Sessions: NewSessionStore(db)}
 	ensureAdmin(db)
+	ensureDailyChallenge(db)
 
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery(), corsMiddleware())

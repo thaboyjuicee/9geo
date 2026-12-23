@@ -219,17 +219,40 @@ WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID,
 		c.JSON(404, gin.H{"error": "Round not found"})
 		return
 	}
-	rows, _ := s.DB.Query(`SELECT level,label FROM location_clues WHERE location_id=$1 ORDER BY level`, locationID)
+	var name, country, region, city string
+	if err := s.DB.QueryRow(`SELECT name,country,COALESCE(region,''),COALESCE(city,'') FROM locations WHERE id=$1`, locationID).Scan(&name, &country, &region, &city); err != nil {
+		c.JSON(500, gin.H{"error": "Could not load round"})
+		return
+	}
+	user := currentSession(c)
+	rows, err := s.DB.Query(`SELECT lc.level,lc.label,COALESCE(cr.text,'') FROM location_clues lc LEFT JOIN clue_reveals rv ON rv.round_id=$2 AND rv.user_id=$3 AND rv.clue_level=lc.level LEFT JOIN location_clues cr ON cr.location_id=lc.location_id AND cr.level=rv.clue_level WHERE lc.location_id=$1 ORDER BY lc.level`, locationID, roundID, user.UserID)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Could not load clues"})
+		return
+	}
 	defer rows.Close()
 	clues := []gin.H{}
 	for rows.Next() {
 		var level int
-		var label string
-		rows.Scan(&level, &label)
-		clues = append(clues, gin.H{"level": level, "label": label})
+		var label, text string
+		if err := rows.Scan(&level, &label, &text); err == nil {
+			clues = append(clues, gin.H{"level": level, "label": label, "text": text})
+		}
+	}
+	rows.Close()
+	var glat, glng, distance float64
+	var base, score, cluesRevealed int
+	if err := s.DB.QueryRow(`SELECT guessed_latitude,guessed_longitude,distance_km,base_score,score,clues_revealed FROM player_attempts WHERE round_id=$1 AND user_id=$2`, roundID, user.UserID).Scan(&glat, &glng, &distance, &base, &score, &cluesRevealed); err == nil {
+		var alat, alng float64
+		if err := s.DB.QueryRow(`SELECT latitude,longitude FROM locations WHERE id=$1`, locationID).Scan(&alat, &alng); err != nil {
+			c.JSON(500, gin.H{"error": "Could not load answer"})
+			return
+		}
+		c.JSON(200, gin.H{"round": n, "roundId": roundID, "name": name, "country": country, "region": region, "city": city, "image": gin.H{"provider": provider.String, "type": kind.String, "kind": kind.String, "source": url.String, "url": url.String, "attribution": attribution.String, "license": license.String}, "clues": clues, "submitted": true, "distanceKm": distance, "baseScore": base, "score": score, "cluesRevealed": cluesRevealed, "guess": gin.H{"latitude": glat, "longitude": glng}, "answer": gin.H{"latitude": alat, "longitude": alng, "name": name}})
+		return
 	}
 	c.JSON(200, gin.H{
-		"round":   n,
+		"round": n, "name": name, "country": country, "region": region, "city": city,
 		"roundId": roundID,
 		"image": gin.H{
 			"provider":    provider.String,
@@ -542,5 +565,28 @@ func ensureAdmin(db *sql.DB) {
 	email := envOrDefault("ADMIN_EMAIL", "admin@9geo.local")
 	if _, err := db.Exec(`INSERT INTO users(email,password_hash,display_name,role) VALUES($1,$2,'9geo Admin','admin')`, email, string(hash)); err == nil {
 		log.Printf("Initial admin created: %s / %s", email, password)
+	}
+}
+
+func ensureDailyChallenge(db *sql.DB) {
+	tx, err := db.Begin()
+	if err != nil {
+		log.Printf("Could not start daily challenge transaction: %v", err)
+		return
+	}
+	defer tx.Rollback()
+	var challengeID int64
+	err = tx.QueryRow(`INSERT INTO daily_challenges(challenge_date,title,round_count,status,source) VALUES(CURRENT_DATE,'Nigeria Field Notes',5,'published','auto') ON CONFLICT(challenge_date) DO UPDATE SET title=daily_challenges.title RETURNING id`).Scan(&challengeID)
+	if err != nil {
+		log.Printf("Could not ensure today's challenge: %v", err)
+		return
+	}
+	_, err = tx.Exec(`INSERT INTO challenge_rounds(challenge_id,location_id,round_number) SELECT $1, ranked.id, ranked.round_number FROM (SELECT l.id, ((SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1) + ROW_NUMBER() OVER (ORDER BY l.id))::int AS round_number FROM locations l WHERE NOT EXISTS (SELECT 1 FROM challenge_rounds existing WHERE existing.challenge_id=$1 AND existing.location_id=l.id) ORDER BY l.id LIMIT GREATEST(0,5-(SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1))) ranked ON CONFLICT(challenge_id,round_number) DO NOTHING`, challengeID)
+	if err != nil {
+		log.Printf("Could not populate today's challenge: %v", err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		log.Printf("Could not commit today's challenge: %v", err)
 	}
 }

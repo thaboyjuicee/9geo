@@ -1,17 +1,12 @@
-import Link from "next/link";
-import { SiteHeader } from "@/components/site-header";
-import { mockLocations } from "@/mock/game";
-import ResultsClient from "./results-client";
+"use client";
 
-export default function ResultsPage() {
-  return (
-    <div className="min-h-screen bg-background">
-      <SiteHeader />
-      <main className="mx-auto max-w-3xl px-5 py-12">
-        <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">2026-12-21 · daily challenge</p>
-        <ResultsClient locations={mockLocations} />
-        <div className="mt-8 flex gap-3"><Link href="/leaderboard" className="h-11 rounded-full border border-input px-5 leading-[44px] text-sm">See the leaderboard</Link><Link href="/" className="h-11 rounded-full px-5 leading-[44px] text-sm">Back home</Link></div>
-      </main>
-    </div>
-  );
-}
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Trophy } from "lucide-react";
+import { SiteHeader } from "@/components/site-header";
+import { SiteFooter } from "@/components/site-footer";
+import { api } from "@/lib/api";
+
+type Result={date:string;title:string;totalScore:number;totalDistanceKm:number;roundsPlayed:number};
+type Challenge={roundCount:number};
+export default function ResultsPage(){const [results,setResults]=useState<Result[]>([]);const [roundCount,setRoundCount]=useState(5);const [challengeDate,setChallengeDate]=useState("");const [error,setError]=useState("");useEffect(()=>{api<Result[]>("/api/results").then(setResults).catch(e=>setError(e.message));api<Challenge&{date:string}>("/api/today").then(c=>{setRoundCount(c.roundCount);setChallengeDate(c.date)}).catch(()=>{});},[]);const today=results.find(r=>r.date===challengeDate);return <div className="min-h-screen bg-background"><SiteHeader/><main className="mx-auto max-w-3xl px-5 py-12"><p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{today?.date??"Your daily challenges"}</p><h1 className="font-display mt-3 text-5xl tracking-tight">Your results</h1>{error?<p className="mt-8 rounded-xl border border-border bg-card p-5 text-sm">{error}. <Link className="text-primary" href="/auth">Sign in</Link></p>:<><section className="mt-6 grid gap-6 rounded-[14px] border border-border bg-card p-6 sm:grid-cols-[1fr_auto]"><div><p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Today's score</p><p className="font-display mt-2 text-5xl">{(today?.totalScore??0).toLocaleString()}</p><p className="mt-2 text-xs text-muted-foreground">of {(roundCount*5000).toLocaleString()} possible</p></div><div className="grid grid-cols-2 gap-8"><div><p className="text-xs text-muted-foreground">Rounds played</p><p className="mt-2 font-mono">{today?.roundsPlayed??0}/{roundCount}</p></div><div><p className="text-xs text-muted-foreground">Total miss</p><p className="mt-2 font-mono">{(today?.totalDistanceKm??0).toFixed(1)} km</p></div></div></section>{today&&today.roundsPlayed<roundCount&&<div className="mt-5 flex items-center justify-between gap-3 rounded-lg bg-accent/10 px-4 py-3 text-sm"><span>{roundCount-today.roundsPlayed} rounds left in this challenge.</span><Link href={`/play/${today.roundsPlayed+1}`} className="h-9 shrink-0 rounded-full border border-accent px-4 leading-9">Continue</Link></div>}<h2 className="font-display mt-10 text-2xl">Challenge history</h2><div className="mt-4 divide-y divide-border overflow-hidden rounded-[14px] border border-border bg-card">{results.map(r=><div key={r.date} className="grid grid-cols-[1fr_auto] items-center px-5 py-4"><div><p className="font-medium">{r.title}</p><p className="text-xs text-muted-foreground">{r.date} · {r.roundsPlayed} rounds</p></div><div className="flex items-center gap-2 font-mono"><Trophy className="h-4 w-4 text-accent"/>{r.totalScore.toLocaleString()}</div></div>)}{!results.length&&<p className="p-5 text-sm text-muted-foreground">No rounds played yet. Start today's challenge to see your results.</p>}</div></>}<div className="mt-8 flex gap-3"><Link href="/leaderboard" className="h-11 rounded-full border border-input px-5 leading-[44px] text-sm">Leaderboard</Link><Link href="/daily" className="h-11 rounded-full px-5 leading-[44px] text-sm">Back to today</Link></div></main><SiteFooter/></div>}

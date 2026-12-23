@@ -1,32 +1,10 @@
+"use client";
+
 import Link from "next/link";
-import { leaderboardMock } from "@/mock/game";
+import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
+import { api } from "@/lib/api";
 
-export default function LeaderboardPage() {
-  return (
-    <div className="min-h-screen bg-background">
-      <SiteHeader />
-      <main className="mx-auto max-w-3xl px-5 py-12">
-        <p className="mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">2026-12-21 · daily challenge</p>
-        <h1 className="font-display mt-3 text-5xl tracking-tight">Leaderboard</h1>
-        <p className="mt-3 text-sm text-muted-foreground">128 players on today's board.</p>
-        <div className="mt-8 overflow-hidden rounded-[14px] border border-border bg-card">
-          <div className="grid grid-cols-[56px_1fr_72px_88px] bg-secondary px-5 py-3 text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-            <span>#</span><span>Player</span><span>Rounds</span><span className="text-right">Score</span>
-          </div>
-          {leaderboardMock.map((entry,index)=>(
-            <div key={entry.name} className="grid grid-cols-[56px_1fr_72px_88px] items-center border-t border-border px-5 py-4">
-              <span className="mono text-sm">{index+1}</span>
-              <span className="font-medium">{entry.name}</span>
-              <span className="mono text-sm">{entry.rounds}/5</span>
-              <span className="mono text-right tabular-nums">{entry.score}</span>
-            </div>
-          ))}
-        </div>
-        <Link href="/daily" className="mt-8 inline-flex h-12 items-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground">Back to today</Link>
-      </main>
-      <SiteFooter />
-    </div>
-  );
-}
+type Entry={rank:number;displayName:string;score:number;distanceKm:number};
+export default function LeaderboardPage(){const [entries,setEntries]=useState<Entry[]>([]);const [error,setError]=useState("");useEffect(()=>{api<Entry[]>("/api/leaderboard").then(setEntries).catch(e=>setError(e.message));},[]);return <div className="min-h-screen bg-background"><SiteHeader/><main className="mx-auto max-w-3xl px-5 py-12"><p className="mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Daily challenge</p><h1 className="font-display mt-3 text-5xl tracking-tight">Leaderboard</h1><p className="mt-3 text-sm text-muted-foreground">{entries.length} players on today's board.</p><div className="mt-8 overflow-hidden rounded-[14px] border border-border bg-card"><div className="grid grid-cols-[40px_1fr_82px] bg-secondary px-4 py-3 text-[10px] uppercase tracking-[0.14em] text-muted-foreground sm:grid-cols-[56px_1fr_88px_100px] sm:px-5"><span>#</span><span>Player</span><span className="hidden sm:block">Distance</span><span className="text-right">Score</span></div>{entries.map(row=><div key={`${row.rank}-${row.displayName}`} className="grid grid-cols-[40px_1fr_82px] items-center border-t border-border px-4 py-4 sm:grid-cols-[56px_1fr_88px_100px] sm:px-5"><span className="mono text-sm">{row.rank}</span><span className="font-medium">{row.displayName}</span><span className="mono hidden text-sm sm:block">{row.distanceKm.toFixed(1)} km</span><span className="mono text-right tabular-nums">{row.score.toLocaleString()}</span></div>)}{!entries.length&&<p className="p-5 text-sm text-muted-foreground">{error||"No scores yet today."}</p>}</div><Link href="/daily" className="mt-8 inline-flex h-12 items-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground">Back to today</Link></main><SiteFooter/></div>}
