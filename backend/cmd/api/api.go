@@ -86,6 +86,8 @@ func (s *Server) routes(r *gin.Engine) {
 	r.POST("/api/admin/content", s.requireAdmin(s.adminCreateLocationContent))
 	r.GET("/api/admin/challenges", s.requireAdmin(s.adminChallenges))
 	r.POST("/api/admin/challenges", s.requireAdmin(s.adminCreateChallenge))
+	r.PUT("/api/admin/challenges/:id", s.requireAdmin(s.adminUpdateChallenge))
+	r.DELETE("/api/admin/challenges/:id", s.requireAdmin(s.adminDeleteChallenge))
 	r.POST("/api/admin/location-images", s.requireAdmin(s.adminCreateLocationImage))
 	r.POST("/api/admin/location-clues", s.requireAdmin(s.adminCreateLocationClue))
 }
@@ -285,7 +287,7 @@ func (s *Server) revealClue(c *gin.Context) {
 	var challengeID, roundID, locationID int64
 	err := s.DB.QueryRow(`
 SELECT dc.id,cr.id,cr.location_id FROM daily_challenges dc JOIN challenge_rounds cr ON cr.challenge_id=dc.id
-WHERE dc.challenge_date=CURRENT_DATE AND cr.round_number=$1`, n).Scan(&challengeID, &roundID, &locationID)
+WHERE dc.challenge_date=CURRENT_DATE AND dc.status='published' AND cr.round_number=$1`, n).Scan(&challengeID, &roundID, &locationID)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "Round not found"})
 		return
@@ -319,7 +321,7 @@ func (s *Server) guess(c *gin.Context) {
 	var challengeID, roundID, locationID int64
 	err := s.DB.QueryRow(`
 SELECT dc.id,cr.id,cr.location_id FROM daily_challenges dc JOIN challenge_rounds cr ON cr.challenge_id=dc.id
-WHERE dc.challenge_date=CURRENT_DATE AND cr.round_number=$1`, n).Scan(&challengeID, &roundID, &locationID)
+WHERE dc.challenge_date=CURRENT_DATE AND dc.status='published' AND cr.round_number=$1`, n).Scan(&challengeID, &roundID, &locationID)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "Round not found"})
 		return
@@ -550,21 +552,164 @@ func (s *Server) adminCreateLocationContent(c *gin.Context) {
 }
 
 func (s *Server) adminChallenges(c *gin.Context) {
-	rows, err := s.DB.Query(`SELECT id,challenge_date::text,title,round_count,status,source FROM daily_challenges ORDER BY challenge_date DESC`)
+	rows, err := s.DB.Query(`SELECT id,challenge_date::text,title,round_count,status,source,
+((status='draft' OR (status='published' AND challenge_date>CURRENT_DATE))
+AND NOT EXISTS(SELECT 1 FROM player_attempts WHERE challenge_id=daily_challenges.id)
+AND NOT EXISTS(SELECT 1 FROM clue_reveals WHERE challenge_id=daily_challenges.id)
+AND NOT EXISTS(SELECT 1 FROM challenge_results WHERE challenge_id=daily_challenges.id))
+FROM daily_challenges ORDER BY challenge_date DESC`)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Could not load challenges"})
 		return
 	}
-	defer rows.Close()
-	result := []gin.H{}
+	type challenge struct {
+		ID          int64   `json:"id"`
+		Date        string  `json:"date"`
+		Title       string  `json:"title"`
+		RoundCount  int64   `json:"roundCount"`
+		Status      string  `json:"status"`
+		Source      string  `json:"source"`
+		CanManage   bool    `json:"canManage"`
+		LocationIDs []int64 `json:"locationIds"`
+	}
+	result := []challenge{}
 	for rows.Next() {
 		var id, rounds int64
 		var date, title, status, source string
-		if rows.Scan(&id, &date, &title, &rounds, &status, &source) == nil {
-			result = append(result, gin.H{"id": id, "date": date, "title": title, "roundCount": rounds, "status": status, "source": source})
+		var canManage bool
+		if rows.Scan(&id, &date, &title, &rounds, &status, &source, &canManage) == nil {
+			result = append(result, challenge{ID: id, Date: date, Title: title, RoundCount: rounds, Status: status, Source: source, CanManage: canManage, LocationIDs: []int64{}})
 		}
 	}
+	rows.Close()
+	for i := range result {
+		roundRows, err := s.DB.Query(`SELECT location_id FROM challenge_rounds WHERE challenge_id=$1 ORDER BY round_number`, result[i].ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not load challenge rounds"})
+			return
+		}
+		for roundRows.Next() {
+			var locationID int64
+			if roundRows.Scan(&locationID) == nil {
+				result[i].LocationIDs = append(result[i].LocationIDs, locationID)
+			}
+		}
+		roundRows.Close()
+	}
 	c.JSON(200, result)
+}
+
+func (s *Server) adminUpdateChallenge(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid challenge ID"})
+		return
+	}
+	var in struct {
+		Date        string  `json:"date"`
+		Title       string  `json:"title"`
+		RoundCount  int     `json:"roundCount"`
+		Status      string  `json:"status"`
+		LocationIDs []int64 `json:"locationIds"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || strings.TrimSpace(in.Date) == "" || strings.TrimSpace(in.Title) == "" || (in.Status != "draft" && in.Status != "published") || in.RoundCount < 1 || in.RoundCount > 5 || len(in.LocationIDs) != in.RoundCount {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Provide a title, date, valid status, and one location for each round"})
+		return
+	}
+	seen := map[int64]bool{}
+	for _, locationID := range in.LocationIDs {
+		if locationID < 1 || seen[locationID] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Challenge locations must be valid and unique"})
+			return
+		}
+		seen[locationID] = true
+	}
+	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not start challenge update"})
+		return
+	}
+	defer tx.Rollback()
+	var currentStatus string
+	var scheduledFuture bool
+	if err := tx.QueryRow(`SELECT status,challenge_date>CURRENT_DATE FROM daily_challenges WHERE id=$1 FOR UPDATE`, id).Scan(&currentStatus, &scheduledFuture); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Challenge not found"})
+		return
+	}
+	if currentStatus != "draft" && !(currentStatus == "published" && scheduledFuture) {
+		c.JSON(http.StatusConflict, gin.H{"error": "Published challenges can only be edited before their scheduled date"})
+		return
+	}
+	var activity bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM player_attempts WHERE challenge_id=$1) OR EXISTS(SELECT 1 FROM clue_reveals WHERE challenge_id=$1) OR EXISTS(SELECT 1 FROM challenge_results WHERE challenge_id=$1)`, id).Scan(&activity); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not check challenge activity"})
+		return
+	}
+	if activity {
+		c.JSON(http.StatusConflict, gin.H{"error": "This challenge has player activity and cannot be edited"})
+		return
+	}
+	if _, err := tx.Exec(`UPDATE daily_challenges SET challenge_date=$1,title=$2,round_count=$3,status=$4 WHERE id=$5`, in.Date, strings.TrimSpace(in.Title), in.RoundCount, in.Status, id); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "Could not update challenge; check that its date is not already in use"})
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM challenge_rounds WHERE challenge_id=$1`, id); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not replace challenge rounds"})
+		return
+	}
+	for index, locationID := range in.LocationIDs {
+		if _, err := tx.Exec(`INSERT INTO challenge_rounds(challenge_id,location_id,round_number) VALUES($1,$2,$3)`, id, locationID, index+1); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Could not assign a selected location to a round"})
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save challenge changes"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": id, "status": in.Status})
+}
+
+func (s *Server) adminDeleteChallenge(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid challenge ID"})
+		return
+	}
+	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not start challenge deletion"})
+		return
+	}
+	defer tx.Rollback()
+	var status string
+	var scheduledFuture bool
+	if err := tx.QueryRow(`SELECT status,challenge_date>CURRENT_DATE FROM daily_challenges WHERE id=$1 FOR UPDATE`, id).Scan(&status, &scheduledFuture); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Challenge not found"})
+		return
+	}
+	if status != "draft" && !(status == "published" && scheduledFuture) {
+		c.JSON(http.StatusConflict, gin.H{"error": "Published challenges can only be deleted before their scheduled date"})
+		return
+	}
+	var activity bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM player_attempts WHERE challenge_id=$1) OR EXISTS(SELECT 1 FROM clue_reveals WHERE challenge_id=$1) OR EXISTS(SELECT 1 FROM challenge_results WHERE challenge_id=$1)`, id).Scan(&activity); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not check challenge activity"})
+		return
+	}
+	if activity {
+		c.JSON(http.StatusConflict, gin.H{"error": "This challenge has player activity and cannot be deleted"})
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM daily_challenges WHERE id=$1`, id); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not delete challenge"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not finish challenge deletion"})
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (s *Server) adminCreateChallenge(c *gin.Context) {
