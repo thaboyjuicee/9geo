@@ -827,25 +827,3 @@ func ensureAdmin(db *sql.DB) {
 	}
 }
 
-func ensureDailyChallenge(db *sql.DB) {
-	tx, err := db.Begin()
-	if err != nil {
-		log.Printf("Could not start daily challenge transaction: %v", err)
-		return
-	}
-	defer tx.Rollback()
-	var challengeID int64
-	err = tx.QueryRow(`INSERT INTO daily_challenges(challenge_date,title,round_count,status,source) VALUES(CURRENT_DATE,'Nigeria Field Notes',5,'published','auto') ON CONFLICT(challenge_date) DO UPDATE SET title=daily_challenges.title RETURNING id`).Scan(&challengeID)
-	if err != nil {
-		log.Printf("Could not ensure today's challenge: %v", err)
-		return
-	}
-	_, err = tx.Exec(`INSERT INTO challenge_rounds(challenge_id,location_id,round_number) SELECT $1, ranked.id, ranked.round_number FROM (SELECT l.id, ((SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1) + ROW_NUMBER() OVER (ORDER BY l.id))::int AS round_number FROM locations l WHERE NOT EXISTS (SELECT 1 FROM challenge_rounds existing WHERE existing.challenge_id=$1 AND existing.location_id=l.id) ORDER BY l.id LIMIT GREATEST(0,(SELECT round_count FROM daily_challenges WHERE id=$1)-(SELECT COUNT(*) FROM challenge_rounds WHERE challenge_id=$1))) ranked ON CONFLICT(challenge_id,round_number) DO NOTHING`, challengeID)
-	if err != nil {
-		log.Printf("Could not populate today's challenge: %v", err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		log.Printf("Could not commit today's challenge: %v", err)
-	}
-}
