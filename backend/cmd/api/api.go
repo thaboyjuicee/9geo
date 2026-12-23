@@ -242,6 +242,11 @@ WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID,
 		}
 	}
 	rows.Close()
+	var cluePenalty, maxCluePenalty float64
+	if err := s.DB.QueryRow(`SELECT clue_penalty_pct,max_clue_penalty_pct FROM game_settings WHERE id=1`).Scan(&cluePenalty, &maxCluePenalty); err != nil {
+		c.JSON(500, gin.H{"error": "Could not load clue scoring settings"})
+		return
+	}
 	var glat, glng, distance float64
 	var base, score, cluesRevealed int
 	if err := s.DB.QueryRow(`SELECT guessed_latitude,guessed_longitude,distance_km,base_score,score,clues_revealed FROM player_attempts WHERE round_id=$1 AND user_id=$2`, roundID, user.UserID).Scan(&glat, &glng, &distance, &base, &score, &cluesRevealed); err == nil {
@@ -250,7 +255,7 @@ WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID,
 			c.JSON(500, gin.H{"error": "Could not load answer"})
 			return
 		}
-		c.JSON(200, gin.H{"round": n, "roundId": roundID, "name": name, "country": country, "region": region, "city": city, "image": gin.H{"provider": provider.String, "type": kind.String, "kind": kind.String, "source": url.String, "url": url.String, "attribution": attribution.String, "license": license.String}, "clues": clues, "submitted": true, "distanceKm": distance, "baseScore": base, "score": score, "cluesRevealed": cluesRevealed, "guess": gin.H{"latitude": glat, "longitude": glng}, "answer": gin.H{"latitude": alat, "longitude": alng, "name": name}})
+		c.JSON(200, gin.H{"round": n, "roundId": roundID, "name": name, "country": country, "region": region, "city": city, "image": gin.H{"provider": provider.String, "type": kind.String, "kind": kind.String, "source": url.String, "url": url.String, "attribution": attribution.String, "license": license.String}, "clues": clues, "cluePenaltyPct": cluePenalty, "maxCluePenaltyPct": maxCluePenalty, "submitted": true, "distanceKm": distance, "baseScore": base, "score": score, "cluesRevealed": cluesRevealed, "guess": gin.H{"latitude": glat, "longitude": glng}, "answer": gin.H{"latitude": alat, "longitude": alng, "name": name}})
 		return
 	}
 	c.JSON(200, gin.H{
@@ -265,7 +270,7 @@ WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID,
 			"attribution": attribution.String,
 			"license":     license.String,
 		},
-		"clues": clues,
+		"clues": clues, "cluePenaltyPct": cluePenalty, "maxCluePenaltyPct": maxCluePenalty,
 	})
 }
 
@@ -283,6 +288,15 @@ SELECT dc.id,cr.id,cr.location_id FROM daily_challenges dc JOIN challenge_rounds
 WHERE dc.challenge_date=CURRENT_DATE AND cr.round_number=$1`, n).Scan(&challengeID, &roundID, &locationID)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "Round not found"})
+		return
+	}
+	var alreadySubmitted bool
+	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM player_attempts WHERE round_id=$1 AND user_id=$2)`, roundID, user.UserID).Scan(&alreadySubmitted); err != nil {
+		c.JSON(500, gin.H{"error": "Could not check round status"})
+		return
+	}
+	if alreadySubmitted {
+		c.JSON(http.StatusConflict, gin.H{"error": "This round has already been submitted; no more clues can be revealed"})
 		return
 	}
 	var text string
@@ -485,19 +499,13 @@ func (s *Server) adminCreateLocationContent(c *gin.Context) {
 			Text  string `json:"text"`
 		} `json:"clues"`
 	}
-	if err := c.ShouldBindJSON(&in); err != nil || strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Country) == "" || strings.TrimSpace(in.ImageURL) == "" || in.Latitude < -90 || in.Latitude > 90 || in.Longitude < -180 || in.Longitude > 180 || len(in.Clues) != 4 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Provide a name, country, valid coordinates, image URL, and four clues"})
+	if err := c.ShouldBindJSON(&in); err != nil || strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Country) == "" || strings.TrimSpace(in.ImageURL) == "" || in.Latitude < -90 || in.Latitude > 90 || in.Longitude < -180 || in.Longitude > 180 || len(in.Clues) > 4 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Provide a name, country, valid coordinates, image URL, and no more than four clues"})
 		return
 	}
 	if in.Difficulty != "easy" && in.Difficulty != "medium" && in.Difficulty != "hard" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Difficulty must be easy, medium, or hard"})
 		return
-	}
-	for _, clue := range in.Clues {
-		if strings.TrimSpace(clue.Label) == "" || strings.TrimSpace(clue.Text) == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "All four clue labels and texts are required"})
-			return
-		}
 	}
 	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
 	if err != nil {
@@ -521,7 +529,15 @@ func (s *Server) adminCreateLocationContent(c *gin.Context) {
 		return
 	}
 	for index, clue := range in.Clues {
-		if _, err = tx.Exec(`INSERT INTO location_clues(location_id,level,label,text) VALUES($1,$2,$3,$4)`, id, index+1, strings.TrimSpace(clue.Label), strings.TrimSpace(clue.Text)); err != nil {
+		text := strings.TrimSpace(clue.Text)
+		if text == "" {
+			continue
+		}
+		clueLabel := strings.TrimSpace(clue.Label)
+		if clueLabel == "" {
+			clueLabel = "Clue " + strconv.Itoa(index+1)
+		}
+		if _, err = tx.Exec(`INSERT INTO location_clues(location_id,level,label,text) VALUES($1,$2,$3,$4)`, id, index+1, clueLabel, text); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save clues"})
 			return
 		}
