@@ -93,6 +93,7 @@ export default function PlayRoundPage({
       active = false;
     };
   }, [roundNumber]);
+  const roundLoaded = Boolean(round);
   useEffect(() => {
     if (!mapContainer.current || map.current) return;
     const instance = new maplibregl.Map({
@@ -165,7 +166,7 @@ export default function PlayRoundPage({
       instance.remove();
       map.current = null;
     };
-  }, [mapAttempt]);
+  }, [mapAttempt, roundLoaded, roundNumber]);
   useEffect(() => {
     if (!round || !map.current) return;
     guessMarker.current?.remove();
