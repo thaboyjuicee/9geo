@@ -76,6 +76,7 @@ func (s *Server) routes(r *gin.Engine) {
 	r.POST("/api/auth/login", s.login)
 	r.POST("/api/guest/start", s.startGuest)
 	r.POST("/api/auth/logout", s.logout)
+	r.POST("/api/auth/change-password", s.requireAuth(s.changePassword))
 	r.GET("/api/me", s.requireAuth(s.me))
 	r.GET("/api/me/challenge", s.requireAuth(s.meChallenge))
 	r.GET("/api/rounds/:n", s.requireAuth(s.round))
@@ -276,6 +277,46 @@ func (s *Server) logout(c *gin.Context) {
 	c.Status(204)
 }
 
+func (s *Server) changePassword(c *gin.Context) {
+	user := currentSession(c)
+	var in struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+		return
+	}
+	if len(in.NewPassword) < 8 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "New password must be at least 8 characters"})
+		return
+	}
+	var hash string
+	var isGuest bool
+	if err := s.DB.QueryRow(`SELECT password_hash,is_guest FROM users WHERE id=$1`, user.UserID).Scan(&hash, &isGuest); err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Account not found"})
+		return
+	}
+	if isGuest {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Guest accounts cannot change passwords"})
+		return
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.CurrentPassword)) != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Current password is incorrect"})
+		return
+	}
+	nextHash, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not update password"})
+		return
+	}
+	if _, err := s.DB.Exec(`UPDATE users SET password_hash=$1 WHERE id=$2`, string(nextHash), user.UserID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not update password"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "Password updated"})
+}
+
 func (s *Server) today(c *gin.Context) {
 	var id int64
 	var title, date string
@@ -470,12 +511,29 @@ total_distance_km=EXCLUDED.total_distance_km,rounds_played=EXCLUDED.rounds_playe
 }
 
 func (s *Server) leaderboard(c *gin.Context) {
-	rows, err := s.DB.Query(`
-SELECT cr.display_name, cr.total_score, cr.total_distance_km
-FROM challenge_results cr JOIN users u ON u.id=cr.user_id
+	scope := c.DefaultQuery("scope", "daily")
+	dateFilter := "dc.challenge_date=CURRENT_DATE"
+	switch scope {
+	case "weekly":
+		dateFilter = "dc.challenge_date >= date_trunc('week', CURRENT_DATE)::date AND dc.challenge_date <= CURRENT_DATE"
+	case "all-time":
+		dateFilter = "TRUE"
+	case "daily":
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid leaderboard scope"})
+		return
+	}
+
+	query := `
+SELECT cr.display_name, SUM(cr.total_score)::int, SUM(cr.total_distance_km)::float
+FROM challenge_results cr
+JOIN users u ON u.id=cr.user_id
 JOIN daily_challenges dc ON dc.id=cr.challenge_id
-WHERE dc.challenge_date=CURRENT_DATE AND u.is_guest=FALSE AND cr.completed_at IS NOT NULL
-ORDER BY cr.total_score DESC LIMIT 50`)
+WHERE u.is_guest=FALSE AND cr.completed_at IS NOT NULL AND ` + dateFilter + `
+GROUP BY cr.user_id, cr.display_name
+ORDER BY SUM(cr.total_score) DESC, SUM(cr.total_distance_km) ASC
+LIMIT 50`
+	rows, err := s.DB.Query(query)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Could not load leaderboard"})
 		return
@@ -498,10 +556,10 @@ ORDER BY cr.total_score DESC LIMIT 50`)
 func (s *Server) results(c *gin.Context) {
 	user := currentSession(c)
 	rows, err := s.DB.Query(`
-SELECT dc.challenge_date::text,dc.title,COALESCE(SUM(pa.score),0),COALESCE(SUM(pa.distance_km),0),COUNT(pa.id)
-FROM daily_challenges dc JOIN player_attempts pa ON pa.challenge_id=dc.id
-WHERE pa.user_id=$1
-GROUP BY dc.id,dc.challenge_date,dc.title
+SELECT dc.id,dc.challenge_date::text,dc.title,dc.round_count,COALESCE(SUM(pa.score),0),COALESCE(SUM(pa.distance_km),0),COUNT(pa.id)
+FROM daily_challenges dc LEFT JOIN player_attempts pa ON pa.challenge_id=dc.id AND pa.user_id=$1
+WHERE EXISTS (SELECT 1 FROM player_attempts played WHERE played.challenge_id=dc.id AND played.user_id=$1)
+GROUP BY dc.id,dc.challenge_date,dc.title,dc.round_count
 ORDER BY dc.challenge_date DESC`, user.UserID)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Could not load results"})
@@ -510,12 +568,49 @@ ORDER BY dc.challenge_date DESC`, user.UserID)
 	defer rows.Close()
 	result := []gin.H{}
 	for rows.Next() {
+		var challengeID int64
 		var date, title string
+		var roundCount int
 		var score int
 		var distance float64
 		var rounds int
-		if rows.Scan(&date, &title, &score, &distance, &rounds) == nil {
-			result = append(result, gin.H{"date": date, "title": title, "totalScore": score, "totalDistanceKm": distance, "roundsPlayed": rounds})
+		if rows.Scan(&challengeID, &date, &title, &roundCount, &score, &distance, &rounds) == nil {
+			roundRows, err := s.DB.Query(`
+SELECT cr.round_number,l.name,l.region,l.country,pa.id,pa.guessed_latitude,pa.guessed_longitude,
+       pa.distance_km,pa.base_score,pa.score,pa.clues_revealed,l.latitude,l.longitude
+FROM challenge_rounds cr
+JOIN locations l ON l.id=cr.location_id
+LEFT JOIN player_attempts pa ON pa.round_id=cr.id AND pa.user_id=$2
+WHERE cr.challenge_id=$1
+ORDER BY cr.round_number`, challengeID, user.UserID)
+			roundsDetail := []gin.H{}
+			if err == nil {
+				for roundRows.Next() {
+					var roundNumber int
+					var name string
+					var region, country sql.NullString
+					var attemptID sql.NullInt64
+					var guessLat, guessLng, distanceKm, answerLat, answerLng sql.NullFloat64
+					var baseScore, scoreValue, clues sql.NullInt64
+					if roundRows.Scan(&roundNumber, &name, &region, &country, &attemptID, &guessLat, &guessLng, &distanceKm, &baseScore, &scoreValue, &clues, &answerLat, &answerLng) == nil {
+						roundData := gin.H{"round": roundNumber, "name": name, "region": region.String, "country": country.String}
+						if attemptID.Valid {
+							roundData["played"] = true
+							roundData["guess"] = gin.H{"latitude": guessLat.Float64, "longitude": guessLng.Float64}
+							roundData["answer"] = gin.H{"latitude": answerLat.Float64, "longitude": answerLng.Float64, "name": name}
+							roundData["distanceKm"] = distanceKm.Float64
+							roundData["baseScore"] = baseScore.Int64
+							roundData["score"] = scoreValue.Int64
+							roundData["cluesRevealed"] = clues.Int64
+						} else {
+							roundData["played"] = false
+						}
+						roundsDetail = append(roundsDetail, roundData)
+					}
+				}
+				roundRows.Close()
+			}
+			result = append(result, gin.H{"date": date, "title": title, "roundCount": roundCount, "totalScore": score, "totalDistanceKm": distance, "roundsPlayed": rounds, "rounds": roundsDetail})
 		}
 	}
 	c.JSON(200, result)

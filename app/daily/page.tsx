@@ -12,7 +12,7 @@ import { api } from "@/lib/api";
 type Challenge = { id: number; title: string; date: string; roundCount: number };
 type Leader = { rank: number; displayName: string; score: number };
 const stats: { Icon: LucideIcon; label: string; value: (challenge: Challenge | null, leaders: Leader[]) => string }[] = [
-  { Icon: MapPin, label: "Rounds", value: challenge => String(challenge?.roundCount ?? 5) },
+  { Icon: MapPin, label: "Rounds", value: challenge => challenge ? String(challenge.roundCount) : "—" },
   { Icon: Trophy, label: "Max per round", value: () => "5,000" },
   { Icon: Lightbulb, label: "Per clue", value: () => "-12%" },
   { Icon: Users, label: "Players", value: (_, leaders) => String(leaders.length) },

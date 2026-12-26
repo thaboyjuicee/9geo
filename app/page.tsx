@@ -6,10 +6,15 @@ import { SiteHeader } from "@/components/site-header";
 import { api } from "@/lib/api";
 
 type Leader={rank:number;displayName:string;score:number};
+type Challenge={roundCount:number};
 
 export default function Home() {
   const [leaders,setLeaders]=useState<Leader[]>([]);
-  useEffect(()=>{api<Leader[]>("/api/leaderboard").then(setLeaders).catch(()=>setLeaders([]));},[]);
+ const [challenge,setChallenge]=useState<Challenge|null>(null);
+  useEffect(()=>{
+    api<Leader[]>("/api/leaderboard").then(setLeaders).catch(()=>setLeaders([]));
+    api<Challenge>("/api/today").then(setChallenge).catch(()=>setChallenge(null));
+  },[]);
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
@@ -18,12 +23,12 @@ export default function Home() {
           <div>
             <p className="rounded-full border border-border bg-card px-3 py-1 text-[11px] text-muted-text inline-flex">Daily challenge · Nigeria</p>
             <h1 className="font-display mt-6 max-w-xl text-6xl leading-[0.95] md:text-7xl">Look closer.<br/>Guess where.</h1>
-            <p className="mt-7 max-w-xl text-lg leading-8 text-muted-text">Five photographs from five real places. Study the details, place your pin on the map, and see how close you land. Same locations for everyone, every day.</p>
+            <p className="mt-7 max-w-xl text-lg leading-8 text-muted-text">Study real-world photographs, place a pin on the map, and see how close you land. Everyone receives the same daily challenge.</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="/daily" className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground">Play today&apos;s challenge →</Link>
               <Link href="/leaderboard" className="rounded-[8px] border border-border bg-card px-6 py-3 text-sm font-semibold">See the leaderboard</Link>
             </div>
-            <p className="mt-5 text-xs text-muted-text">5 rounds · about 4 minutes · free to play</p>
+            {challenge && <p className="mt-5 font-mono text-xs uppercase tracking-[0.16em] text-muted-text">{challenge.roundCount} rounds today</p>}
           </div>
           <div className="relative">
             <div className="absolute -inset-3 rounded-[2rem] bg-primary/5" aria-hidden="true" />
@@ -43,17 +48,17 @@ export default function Home() {
                 <g transform="translate(352 178)"><circle r="22" fill="hsl(174 63% 23% / 0.14)" /><path d="M0 -14 C -7.2 -14 -13 -8.2 -13 -1 C -13 8.4 0 20 0 20 C 0 20 13 8.4 13 -1 C 13 -8.2 7.2 -14 0 -14 Z" fill="hsl(174 63% 23%)" /><circle cy="-1" r="4.4" fill="hsl(40 33% 98%)" /></g>
               </svg>
               <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-background/90 px-4 py-3 backdrop-blur">
-                <div><p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Distance</p><p className="font-mono text-lg leading-tight">18.4 km</p></div>
+                <div><p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Distance</p><p className="font-mono text-lg leading-tight">—</p></div>
                 <div className="h-8 w-px bg-border" aria-hidden="true" />
-                <div className="text-right"><p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Round score</p><p className="font-mono text-lg leading-tight text-primary">4,712</p></div>
+                <div className="text-right"><p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Round score</p><p className="font-mono text-lg leading-tight text-primary">—</p></div>
               </div>
             </div>
           </div>
         </section>
 
         <section className="border-y border-border">
-          <div className="mx-auto grid max-w-[1120px] grid-cols-2 px-5 py-8 md:grid-cols-4">
-            {[["5","Rounds today"],["6","Places in rotation"],["128","Played today"],["5,000","Max per round"]].map(([v,l])=>(
+          <div className="mx-auto grid max-w-[1120px] grid-cols-2 px-5 py-8 md:grid-cols-3">
+            {[[(challenge?.roundCount ?? "—").toString(),"Rounds today"],[leaders.length.toString(),"Today's leaderboard entries"],["5,000","Max per round"]].map(([v,l])=>(
               <div key={l} className="border-l border-border px-5 first:border-l-0"><p className="font-display text-3xl">{v}</p><p className="mt-1 text-xs text-muted-text">{l}</p></div>
             ))}
           </div>
