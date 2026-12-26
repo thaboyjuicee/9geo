@@ -30,6 +30,37 @@ type Result = {
   rounds?: RoundResult[];
 };
 type Challenge = { roundCount: number; date: string };
+type Distribution = {
+ available:boolean;
+ minimumSample:number;
+ sampleSize:number;
+ maximumScore:number;
+ playerScore?:number;
+ percentile?:number;
+ scores?:number[];
+};
+
+function ScoreDistribution({ distribution }: { distribution: Distribution }) {
+ if (!distribution.available) {
+  return <div className="mt-4 rounded-[14px] border border-border bg-card p-5"><p className="font-medium">Not enough results yet</p><p className="mt-1 text-sm text-muted-foreground">{distribution.sampleSize} of {distribution.minimumSample} completed players are available for a comparison.</p></div>;
+ }
+ const scores=distribution.scores ?? [];
+ const maximum=distribution.maximumScore || 1;
+ const bins=12;
+ const counts=new Array(bins).fill(0);
+ scores.forEach(score=>{const index=Math.min(bins-1,Math.floor(score/maximum*bins));counts[index]++});
+ const maxCount=Math.max(...counts,1);
+ const playerScore=distribution.playerScore ?? 0;
+ const playerIndex=Math.min(bins-1,Math.floor(playerScore/maximum*bins));
+ return <div className="mt-4 rounded-[14px] border border-border bg-card p-5">
+  <div className="flex items-end justify-between gap-4"><div><p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Today's score distribution</p><p className="mt-2 font-mono text-sm">{distribution.playerScore?.toLocaleString()} points</p></div><p className="text-right font-display text-3xl">{distribution.percentile}%<span className="mt-1 block font-mono text-[10px] text-muted-foreground">Better than players</span></p></div>
+  <div className="mt-5 flex h-28 items-end gap-1" role="img" aria-label={`Score distribution based on ${distribution.sampleSize} completed players`}>
+   {counts.map((count,index)=><div key={index} className="relative flex-1" title={`${count} players`}><div className={`w-full rounded-t-sm ${index===playerIndex?"bg-accent":"bg-primary/35"}`} style={{height:`${Math.max(3,count/maxCount*100)}%`}} /></div>)}
+  </div>
+  <div className="mt-2 flex justify-between font-mono text-[10px] text-muted-foreground"><span>0</span><span>{maximum.toLocaleString()}</span></div>
+  <p className="mt-3 text-xs text-muted-foreground">Based on {distribution.sampleSize} completed players. Tied scores are included in the player pool.</p>
+ </div>;
+}
 
 export default function ResultsPage() {
   const [results, setResults] = useState<Result[]>([]);
@@ -37,6 +68,7 @@ export default function ResultsPage() {
   const [challengeDate, setChallengeDate] = useState("");
   const [error, setError] = useState("");
   const [isGuest, setIsGuest] = useState(false);
+ const [distribution,setDistribution]=useState<Distribution|null>(null);
   useEffect(() => {
     api<{ isGuest: boolean }>("/api/me")
       .then((u) => setIsGuest(u.isGuest))
@@ -50,6 +82,7 @@ export default function ResultsPage() {
         setChallengeDate(c.date);
       })
       .catch(() => {});
+    api<Distribution>("/api/results/distribution").then(setDistribution).catch(()=>setDistribution(null));
   }, []);
   const today = results.find((r) => r.date === challengeDate);
   return (
@@ -127,6 +160,7 @@ export default function ResultsPage() {
                 </Link>
               </div>
             )}
+            {!isGuest && distribution && <><h2 className="font-display mt-10 text-2xl">Performance</h2><ScoreDistribution distribution={distribution} /></>}
             <h2 className="font-display mt-10 text-2xl">Round by round</h2>
             {today?.rounds?.length ? (
               <div className="mt-4 divide-y divide-border overflow-hidden rounded-[14px] border border-border bg-card">

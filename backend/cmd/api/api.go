@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/9geo/9geo/backend/internal/game"
@@ -78,6 +81,7 @@ func (s *Server) routes(r *gin.Engine) {
 	r.POST("/api/auth/logout", s.logout)
 	r.POST("/api/auth/change-password", s.requireAuth(s.changePassword))
 	r.GET("/api/me", s.requireAuth(s.me))
+	r.GET("/api/results/distribution", s.requireAuth(s.resultsDistribution))
 	r.GET("/api/me/challenge", s.requireAuth(s.meChallenge))
 	r.GET("/api/rounds/:n", s.requireAuth(s.round))
 	r.POST("/api/rounds/:n/clues/:level/reveal", s.requireAuth(s.revealClue))
@@ -216,7 +220,13 @@ func (s *Server) register(c *gin.Context) {
 		_, err = tx.Exec(`DELETE FROM users WHERE id=$1`, guest.UserID)
 	}
 	if err != nil {
-		c.JSON(409, gin.H{"error": "An account with that email already exists"})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			c.JSON(http.StatusConflict, gin.H{"error": "An account with that email already exists"})
+			return
+		}
+		log.Printf("Could not register player or claim guest results: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not create account or save guest results"})
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -231,16 +241,19 @@ func (s *Server) register(c *gin.Context) {
 }
 
 func claimGuestData(tx *sql.Tx, guestID, userID int64) error {
-	queries := []string{
-		`DELETE FROM challenge_results WHERE user_id=$1`,
-		`DELETE FROM player_attempts g WHERE g.user_id=$1 AND EXISTS(SELECT 1 FROM player_attempts a WHERE a.user_id=$2 AND a.round_id=g.round_id)`,
-		`UPDATE player_attempts SET user_id=$2 WHERE user_id=$1`,
-		`DELETE FROM clue_reveals g WHERE g.user_id=$1 AND EXISTS(SELECT 1 FROM clue_reveals a WHERE a.user_id=$2 AND a.round_id=g.round_id AND a.clue_level=g.clue_level)`,
-		`UPDATE clue_reveals SET user_id=$2 WHERE user_id=$1`,
-		`INSERT INTO challenge_results(challenge_id,user_id,display_name,total_score,total_distance_km,rounds_played,completed_at) SELECT pa.challenge_id,$2,u.display_name,SUM(pa.score),SUM(pa.distance_km),COUNT(*),CASE WHEN COUNT(*)=dc.round_count THEN NOW() ELSE NULL END FROM player_attempts pa JOIN users u ON u.id=$2 JOIN daily_challenges dc ON dc.id=pa.challenge_id WHERE pa.user_id=$2 GROUP BY pa.challenge_id,u.display_name,dc.round_count ON CONFLICT(challenge_id,user_id) DO UPDATE SET display_name=EXCLUDED.display_name,total_score=EXCLUDED.total_score,total_distance_km=EXCLUDED.total_distance_km,rounds_played=EXCLUDED.rounds_played,completed_at=EXCLUDED.completed_at`,
+	queries := []struct {
+		query string
+		args  []any
+	}{
+		{`DELETE FROM challenge_results WHERE user_id=$1`, []any{guestID}},
+		{`DELETE FROM player_attempts g WHERE g.user_id=$1 AND EXISTS(SELECT 1 FROM player_attempts a WHERE a.user_id=$2 AND a.round_id=g.round_id)`, []any{guestID, userID}},
+		{`UPDATE player_attempts SET user_id=$2 WHERE user_id=$1`, []any{guestID, userID}},
+		{`DELETE FROM clue_reveals g WHERE g.user_id=$1 AND EXISTS(SELECT 1 FROM clue_reveals a WHERE a.user_id=$2 AND a.round_id=g.round_id AND a.clue_level=g.clue_level)`, []any{guestID, userID}},
+		{`UPDATE clue_reveals SET user_id=$2 WHERE user_id=$1`, []any{guestID, userID}},
+		{`INSERT INTO challenge_results(challenge_id,user_id,display_name,total_score,total_distance_km,rounds_played,completed_at) SELECT pa.challenge_id,$1,u.display_name,SUM(pa.score),SUM(pa.distance_km),COUNT(*),CASE WHEN COUNT(*)=dc.round_count THEN NOW() ELSE NULL END FROM player_attempts pa JOIN users u ON u.id=$1 JOIN daily_challenges dc ON dc.id=pa.challenge_id WHERE pa.user_id=$1 GROUP BY pa.challenge_id,u.display_name,dc.round_count ON CONFLICT(challenge_id,user_id) DO UPDATE SET display_name=EXCLUDED.display_name,total_score=EXCLUDED.total_score,total_distance_km=EXCLUDED.total_distance_km,rounds_played=EXCLUDED.rounds_played,completed_at=EXCLUDED.completed_at`, []any{userID}},
 	}
 	for _, query := range queries {
-		if _, err := tx.Exec(query, guestID, userID); err != nil {
+		if _, err := tx.Exec(query.query, query.args...); err != nil {
 			return err
 		}
 	}
@@ -266,15 +279,32 @@ func (s *Server) login(c *gin.Context) {
 
 func (s *Server) setSession(c *gin.Context, user session) {
 	id := s.Sessions.Create(user)
-	c.SetCookie("9geo_session", id, 86400*7, "/", "", false, true)
+	c.SetSameSite(sessionCookieSameSite())
+	c.SetCookie("9geo_session", id, 86400*7, "/", "", sessionCookieSecure(), true)
 }
 
 func (s *Server) logout(c *gin.Context) {
 	if id, err := c.Cookie("9geo_session"); err == nil {
 		s.Sessions.Delete(id)
 	}
-	c.SetCookie("9geo_session", "", -1, "/", "", false, true)
+	c.SetSameSite(sessionCookieSameSite())
+	c.SetCookie("9geo_session", "", -1, "/", "", sessionCookieSecure(), true)
 	c.Status(204)
+}
+
+func sessionCookieSecure() bool {
+	return strings.EqualFold(envOrDefault("SESSION_COOKIE_SECURE", "false"), "true")
+}
+
+func sessionCookieSameSite() http.SameSite {
+	switch strings.ToLower(envOrDefault("SESSION_COOKIE_SAME_SITE", "lax")) {
+	case "strict":
+		return http.SameSiteStrictMode
+	case "none":
+		return http.SameSiteNoneMode
+	default:
+		return http.SameSiteLaxMode
+	}
 }
 
 func (s *Server) changePassword(c *gin.Context) {
@@ -614,6 +644,79 @@ ORDER BY cr.round_number`, challengeID, user.UserID)
 		}
 	}
 	c.JSON(200, result)
+}
+
+func (s *Server) resultsDistribution(c *gin.Context) {
+	user := currentSession(c)
+	const minimumSample = 20
+
+	var challengeID int64
+	var roundCount int
+	var maxScore int
+	var playerScore sql.NullInt64
+	err := s.DB.QueryRow(`
+SELECT dc.id,dc.round_count,COALESCE(gs.max_score_per_round,5000)*dc.round_count,
+       (SELECT SUM(pa.score) FROM player_attempts pa WHERE pa.challenge_id=dc.id AND pa.user_id=$1)
+FROM daily_challenges dc
+CROSS JOIN game_settings gs
+WHERE dc.challenge_date=CURRENT_DATE AND dc.status='published'
+LIMIT 1`, user.UserID).Scan(&challengeID, &roundCount, &maxScore, &playerScore)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Today's challenge could not be found"})
+		return
+	}
+
+	rows, err := s.DB.Query(`
+SELECT cr.total_score
+FROM challenge_results cr
+JOIN users u ON u.id=cr.user_id
+WHERE cr.challenge_id=$1 AND cr.completed_at IS NOT NULL AND u.is_guest=FALSE
+ORDER BY cr.total_score`, challengeID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not load score distribution"})
+		return
+	}
+	defer rows.Close()
+	scores := []int{}
+	for rows.Next() {
+		var score int
+		if rows.Scan(&score) == nil {
+			scores = append(scores, score)
+		}
+	}
+
+	if len(scores) < minimumSample {
+		c.JSON(http.StatusOK, gin.H{
+			"available":     false,
+			"minimumSample": minimumSample,
+			"sampleSize":    len(scores),
+			"maximumScore":  maxScore,
+			"challengeId":   challengeID,
+		})
+		return
+	}
+
+	currentScore := 0
+	if playerScore.Valid {
+		currentScore = int(playerScore.Int64)
+	}
+	lower := 0
+	for _, score := range scores {
+		if score < currentScore {
+			lower++
+		}
+	}
+	percentile := int(math.Round(float64(lower) * 100 / float64(len(scores))))
+	c.JSON(http.StatusOK, gin.H{
+		"available":     true,
+		"minimumSample": minimumSample,
+		"sampleSize":    len(scores),
+		"maximumScore":  maxScore,
+		"playerScore":   currentScore,
+		"percentile":    percentile,
+		"scores":        scores,
+		"challengeId":   challengeID,
+	})
 }
 
 func (s *Server) adminLocations(c *gin.Context) {

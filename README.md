@@ -80,6 +80,20 @@ psql -h localhost -U 9geo -d 9geo -f backend/migrations/002_seed_mock_round.sql
 
 Set `NEXT_PUBLIC_API_URL=http://localhost:8080` for the frontend and open `http://localhost:3000/challenge`. The first round uses mock imagery from `public/mock/location.svg`.
 
+## Vercel frontend with an external API
+
+The Next.js frontend can deploy to Vercel while the Go API and PostgreSQL run on separate services. Set `NEXT_PUBLIC_API_URL` in the Vercel project to the public API URL; Next.js embeds this `NEXT_PUBLIC_` value into browser code at build time, so redeploy after changing it.
+
+Configure the API host with:
+
+- `DATABASE_URL`: production PostgreSQL connection string.
+- `ADMIN_EMAIL` and `ADMIN_INITIAL_PASSWORD`: initial admin credentials. The initial password is only used when the API creates the first admin; it does not rotate an existing account.
+- `WEB_ORIGINS`: comma-separated exact frontend origins, for example `https://9geo.example,https://preview.example`.
+- `SESSION_COOKIE_SECURE=true` when serving over HTTPS.
+- `SESSION_COOKIE_SAME_SITE=lax` when the frontend and API use the same site (for example `9geo.example` and `api.9geo.example`). Use `none` only when they must be cross-site; browsers may restrict cross-site cookies.
+
+Do not use the local values from `.env.example` in production. Create a fresh production database and apply migrations `001_initial_schema.sql` through `005_guest_play.sql` in order. The Compose-mounted migration directory initializes a fresh PostgreSQL volume; it is not an automatic migration runner for an existing production database.
+
 ## Production tile-provider decision
 
 Map tiles are not configured in Phase 1. A production map tile provider should be selected deliberately because unrestricted public tile traffic may violate provider terms or create cost and availability risks. Keep the tile URL configurable; do not use an undocumented public tile endpoint for production.

@@ -19,6 +19,7 @@ type Challenge = {
   roundCount: number;
 };
 type Leader = { rank: number; displayName: string; score: number };
+type ResultSummary = { date:string; roundsPlayed:number };
 const stats: {
   Icon: LucideIcon;
   label: string;
@@ -48,19 +49,27 @@ export default function DailyPage() {
   const [guestName, setGuestName] = useState("");
   const [guestError, setGuestError] = useState("");
   const [starting, setStarting] = useState(false);
+  const [completed,setCompleted]=useState(false);
   useEffect(() => {
     api<Challenge>("/api/today")
-      .then(setChallenge)
+      .then(current=>{
+        setChallenge(current);
+        api("/api/me").then(()=>{
+          setSignedIn(true);
+          api<ResultSummary[]>("/api/results").then(results=>{
+            const today=results.find(result=>result.date===current.date);
+            if(today && today.roundsPlayed>=current.roundCount) setCompleted(true);
+          }).catch(()=>{});
+        }).catch(()=>setSignedIn(false));
+      })
       .catch((cause) => setError(cause.message));
     api<Leader[]>("/api/leaderboard")
       .then(setLeaders)
       .catch(() => setLeaders([]));
-    api("/api/me")
-      .then(() => setSignedIn(true))
-      .catch(() => setSignedIn(false));
   }, []);
   function startPlay() {
-    if (signedIn) router.push("/play/1");
+    if (completed) router.push("/results");
+    else if (signedIn) router.push("/play/1");
     else setShowGuestForm(true);
   }
   async function startGuest(event: FormEvent) {
@@ -105,7 +114,7 @@ export default function DailyPage() {
               onClick={startPlay}
               disabled={!challenge}
             >
-              Play today&apos;s challenge
+              {completed ? "View today’s results" : "Play today&apos;s challenge"}
             </Button>
             <Link
               href="/leaderboard"

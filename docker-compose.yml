@@ -24,6 +24,9 @@ services:
       PORT: 8080
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@9geo.local}
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-9geo-admin}
+      WEB_ORIGINS: ${WEB_ORIGINS:-${WEB_ORIGIN:-http://localhost:3000}}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      SESSION_COOKIE_SAME_SITE: ${SESSION_COOKIE_SAME_SITE:-lax}
     ports:
       - "8080:8080"
     depends_on:

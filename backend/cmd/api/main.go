@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -48,10 +49,18 @@ func main() {
 
 func corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Access-Control-Allow-Origin", envOrDefault("WEB_ORIGIN", "http://localhost:3000"))
-		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Allow-Headers", "Content-Type")
-		c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+		origin := c.GetHeader("Origin")
+		allowedOrigins := envOrDefault("WEB_ORIGINS", envOrDefault("WEB_ORIGIN", "http://localhost:3000"))
+		for _, allowed := range strings.Split(allowedOrigins, ",") {
+			if origin != "" && origin == strings.TrimSpace(allowed) {
+				c.Header("Access-Control-Allow-Origin", origin)
+				c.Header("Access-Control-Allow-Credentials", "true")
+				c.Header("Access-Control-Allow-Headers", "Content-Type")
+				c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+				c.Header("Vary", "Origin")
+				break
+			}
+		}
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
 			return
