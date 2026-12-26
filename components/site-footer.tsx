@@ -10,7 +10,7 @@ export function SiteFooter() {
             <p className="mt-3 max-w-md text-sm text-muted-foreground">A daily geography guessing game. Read the scene, place your pin, learn where you were.</p>
           </div>
           <div className="grid grid-cols-2 gap-8 text-sm">
-            <div><p className="font-medium">Play</p><Link className="mt-3 block text-muted-foreground" href="/daily">Today's challenge</Link><Link className="mt-2 block text-muted-foreground" href="/leaderboard">Leaderboard</Link></div>
+            <div><p className="font-medium">Play</p><Link className="mt-3 block text-muted-foreground" href="/daily">Today&apos;s challenge</Link><Link className="mt-2 block text-muted-foreground" href="/leaderboard">Leaderboard</Link></div>
             <div><p className="font-medium">About</p><Link className="mt-3 block text-muted-foreground" href="/#how">How it works</Link><Link className="mt-2 block text-muted-foreground" href="/#scoring">Scoring</Link></div>
           </div>
         </div>
