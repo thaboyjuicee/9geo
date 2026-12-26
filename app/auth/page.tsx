@@ -2,18 +2,19 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 
 export default function AuthPage() {
   const router = useRouter();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const searchParams = useSearchParams();
+  const [mode, setMode] = useState<"login" | "register">(searchParams.get("mode") === "register" ? "register" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  useEffect(()=>{if(new URLSearchParams(window.location.search).get("mode")==="register")setMode("register");api<{isGuest:boolean;displayName:string}>("/api/me").then(user=>{if(user.isGuest){setDisplayName(user.displayName);setMode("register");}}).catch(()=>{});},[]);
+  useEffect(()=>{api<{isGuest:boolean;displayName:string}>("/api/me").then(user=>{if(user.isGuest){setDisplayName(user.displayName);setMode("register");}}).catch(()=>{});},[]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setPending(true); setError("");
     try { await api(`/api/auth/${mode === "register" ? "register" : "login"}`, { method: "POST", body: JSON.stringify({ email, password, displayName }) }); router.push("/daily"); router.refresh(); }

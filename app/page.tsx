@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { api } from "@/lib/api";
+import { Container } from "@/components/container";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 
 type Leader={rank:number;displayName:string;score:number};
 type Challenge={roundCount:number};
@@ -19,20 +22,20 @@ export default function Home() {
     <div className="min-h-screen bg-background">
       <SiteHeader />
       <main>
-        <section className="mx-auto grid max-w-[1120px] items-center gap-12 px-5 py-16 lg:grid-cols-[1fr_520px] lg:py-24">
+        <Container className="grid items-center gap-12 py-16 lg:grid-cols-[1fr_520px] lg:py-24">
           <div>
             <p className="rounded-full border border-border bg-card px-3 py-1 text-[11px] text-muted-text inline-flex">Daily challenge · Nigeria</p>
             <h1 className="font-display mt-6 max-w-xl text-6xl leading-[0.95] md:text-7xl">Look closer.<br/>Guess where.</h1>
             <p className="mt-7 max-w-xl text-lg leading-8 text-muted-text">Study real-world photographs, place a pin on the map, and see how close you land. Everyone receives the same daily challenge.</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link href="/daily" className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground">Play today&apos;s challenge →</Link>
-              <Link href="/leaderboard" className="rounded-[8px] border border-border bg-card px-6 py-3 text-sm font-semibold">See the leaderboard</Link>
+              <Button asChild size="lg" className="rounded-full"><Link href="/daily">Play today&apos;s challenge →</Link></Button>
+              <Button asChild variant="outline" size="lg" className="rounded-full"><Link href="/leaderboard">See the leaderboard</Link></Button>
             </div>
             {challenge && <p className="mt-5 font-mono text-xs uppercase tracking-[0.16em] text-muted-text">{challenge.roundCount} rounds today</p>}
           </div>
           <div className="relative">
             <div className="absolute -inset-3 rounded-[2rem] bg-primary/5" aria-hidden="true" />
-            <div className="relative overflow-hidden rounded-[1.6rem] border border-border bg-card shadow-[0_24px_60px_-32px_hsl(197_39%_11%/0.35)]">
+            <Card className="relative overflow-hidden rounded-[1.6rem] shadow-[0_24px_60px_-32px_hsl(197_39%_11%/0.35)]">
               <svg viewBox="0 0 520 430" className="block h-auto w-full" role="img" aria-label="Map with two pins and a distance line">
                 <defs>
                   <pattern id="hero-grid" width="26" height="26" patternUnits="userSpaceOnUse"><path d="M 26 0 L 0 0 0 26" fill="none" stroke="hsl(197 39% 11% / 0.07)" strokeWidth="1" /></pattern>
@@ -52,9 +55,9 @@ export default function Home() {
                 <div className="h-8 w-px bg-border" aria-hidden="true" />
                 <div className="text-right"><p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Round score</p><p className="font-mono text-lg leading-tight text-primary">—</p></div>
               </div>
-            </div>
+            </Card>
           </div>
-        </section>
+        </Container>
 
         <section className="border-y border-border">
           <div className="mx-auto grid max-w-[1120px] grid-cols-2 px-5 py-8 md:grid-cols-3">
