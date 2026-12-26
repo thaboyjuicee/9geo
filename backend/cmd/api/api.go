@@ -1099,13 +1099,19 @@ func ensureAdmin(db *sql.DB) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE role='admin'`).Scan(&count); err != nil || count > 0 {
 		return
 	}
-	password := envOrDefault("ADMIN_INITIAL_PASSWORD", "9geo-admin")
+	password := envOrDefault("ADMIN_INITIAL_PASSWORD", "")
+	email := strings.TrimSpace(envOrDefault("ADMIN_EMAIL", ""))
+	if password == "" || email == "" {
+		log.Printf("Initial admin was not created: ADMIN_EMAIL and ADMIN_INITIAL_PASSWORD must be configured")
+		return
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return
 	}
-	email := envOrDefault("ADMIN_EMAIL", "admin@9geo.local")
 	if _, err := db.Exec(`INSERT INTO users(email,password_hash,display_name,role) VALUES($1,$2,'9geo Admin','admin')`, email, string(hash)); err == nil {
-		log.Printf("Initial admin created: %s / %s", email, password)
+		log.Printf("Initial admin created for %s", email)
+	} else {
+		log.Printf("Could not create initial admin account: %v", err)
 	}
 }
