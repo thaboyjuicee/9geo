@@ -1,4 +1,4 @@
-module github.com/9geo/9geo/backend
+module github.com/thaboyjuicee/9geo/backend
 
 go 1.23.0
 

@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/9geo/9geo/backend/internal/game"
+	"github.com/thaboyjuicee/9geo/backend/internal/game"
 )
 
 type session struct {
