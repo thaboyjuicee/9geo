@@ -44,7 +44,7 @@ export default function Home() {
                 href="/daily"
                 className="inline-flex h-12 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground"
               >
-                Play today&apos;s challenge →
+                Play today’s challenge →
               </Link>
               <Link
                 href="/leaderboard"

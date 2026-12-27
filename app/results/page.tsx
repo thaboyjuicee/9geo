@@ -122,7 +122,7 @@ export default function ResultsPage() {
             <section className="mt-6 grid gap-6 rounded-[14px] border border-border bg-card p-6 sm:grid-cols-[1fr_auto]">
               <div>
                 <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-                  Today&apos;s score
+                  Today’s score
                 </p>
                 <p className="font-display mt-2 text-5xl">
                   {(today?.totalScore ?? 0).toLocaleString()}
@@ -246,7 +246,7 @@ export default function ResultsPage() {
               ))}
               {!results.length && (
                 <p className="p-5 text-sm text-muted-foreground">
-                  No rounds played yet. Start today&apos;s challenge to see your
+                  No rounds played yet. Start today’s challenge to see your
                   results.
                 </p>
               )}

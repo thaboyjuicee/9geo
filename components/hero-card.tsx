@@ -9,10 +9,10 @@ export function HeroCard() {
         Find where in Nigeria the day has taken you.
       </h1>
       <p className="mt-6 max-w-xl text-base leading-7 text-muted-text">
-        Five places, one map, and a closer look. Place each pin to begin today&apos;s challenge.
+        Five places, one map, and a closer look. Place each pin to begin today’s challenge.
       </p>
       <Link href="/challenge" className="mt-8 block sm:inline-block">
-        <Button className="w-full sm:w-auto">Play today&apos;s challenge</Button>
+        <Button className="w-full sm:w-auto">Play today’s challenge</Button>
       </Link>
     </section>
   );

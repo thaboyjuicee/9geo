@@ -48,6 +48,7 @@ export default function AdminPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [locationsJSON, setLocationsJSON] = useState("");
   const [name, setName] = useState("");
   const [country, setCountry] = useState("Nigeria");
   const [region, setRegion] = useState("");
@@ -76,6 +77,73 @@ export default function AdminPage() {
         .filter((location): location is Location => Boolean(location)),
     [selectedIds, locations],
   );
+  const jsonImportPreview = useMemo(() => {
+    if (!locationsJSON.trim())
+      return { count: 0, names: [] as string[], error: "" };
+    try {
+      const value: unknown = JSON.parse(locationsJSON);
+      if (
+        !value ||
+        typeof value !== "object" ||
+        !Array.isArray((value as { locations?: unknown }).locations)
+      ) {
+        return {
+          count: 0,
+          names: [] as string[],
+          error: 'Top level must be an object with a "locations" array.',
+        };
+      }
+      const entries = (value as { locations: unknown[] }).locations;
+      if (entries.length < 1 || entries.length > 100) {
+        return {
+          count: entries.length,
+          names: [] as string[],
+          error: "Paste between 1 and 100 locations.",
+        };
+      }
+      const names = entries.map((entry) => {
+        if (!entry || typeof entry !== "object" || !("name" in entry))
+          return "Unnamed location";
+        return typeof entry.name === "string" ? entry.name : "Unnamed location";
+      });
+      const invalidIndex = entries.findIndex((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry))
+          return true;
+        const location = entry as Record<string, unknown>;
+        return (
+          typeof location.name !== "string" ||
+          !location.name.trim() ||
+          typeof location.country !== "string" ||
+          !location.country.trim() ||
+          typeof location.imageUrl !== "string" ||
+          !location.imageUrl.trim() ||
+          typeof location.latitude !== "number" ||
+          location.latitude < -90 ||
+          location.latitude > 90 ||
+          typeof location.longitude !== "number" ||
+          location.longitude < -180 ||
+          location.longitude > 180 ||
+          !["easy", "medium", "hard"].includes(String(location.difficulty)) ||
+          (location.clues !== undefined &&
+            (!Array.isArray(location.clues) || location.clues.length > 4))
+        );
+      });
+      return {
+        count: entries.length,
+        names,
+        error:
+          invalidIndex >= 0
+            ? `Location ${invalidIndex + 1} is missing required fields or has invalid values.`
+            : "",
+      };
+    } catch {
+      return {
+        count: 0,
+        names: [] as string[],
+        error: "The JSON is not valid yet.",
+      };
+    }
+  }, [locationsJSON]);
   async function refresh() {
     const [nextLocations, nextChallenges] = await Promise.all([
       api<Location[]>("/api/admin/locations"),
@@ -141,6 +209,28 @@ export default function AdminPage() {
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save location");
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function importLocations(event: FormEvent) {
+    event.preventDefault();
+    if (jsonImportPreview.error || !jsonImportPreview.count) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ count: number; ids: number[] }>(
+        "/api/admin/locations/import",
+        { method: "POST", body: locationsJSON },
+      );
+      setNotice(
+        `Imported ${result.count} locations. They are available to add to a challenge.`,
+      );
+      setLocationsJSON("");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not import locations");
     } finally {
       setSaving(false);
     }
@@ -528,6 +618,40 @@ export default function AdminPage() {
                 className="h-11 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
               >
                 {saving ? "Saving…" : "Save location"}
+              </button>
+            </form>
+          </section>
+          <section className="rounded-card border border-border bg-card p-5 sm:p-7">
+            <h2 className="font-display text-2xl">Import locations from JSON</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Paste a JSON object containing 1 to 100 locations. Each imported
+              location needs a name, country, coordinates, difficulty, and image
+              URL. Clues and image credits are optional. Importing only adds
+              locations; it does not create or publish a challenge.
+            </p>
+            <form onSubmit={importLocations} className="mt-5 space-y-4">
+              <label className={label}>
+                JSON data
+                <textarea
+                  rows={14}
+                  spellCheck={false}
+                  value={locationsJSON}
+                  onChange={(event) => setLocationsJSON(event.target.value)}
+                  placeholder={'{\n  "locations": [\n    {\n      "name": "Olumo Rock",\n      "country": "Nigeria",\n      "region": "Ogun State",\n      "city": "Abeokuta",\n      "latitude": 7.1590,\n      "longitude": 3.3450,\n      "difficulty": "medium",\n      "category": "landmark",\n      "imageUrl": "https://example.com/olumo-rock.jpg",\n      "provider": "Photographer or collection",\n      "attribution": "Photo credit",\n      "license": "CC BY 4.0",\n      "clues": [{ "label": "Region", "text": "Found in southwestern Nigeria." }]\n    }\n  ]\n}'}
+                  className="mt-1.5 min-h-64 w-full rounded-control border border-border bg-background px-3 py-2 font-mono text-xs leading-5"
+                />
+              </label>
+              <p className="text-sm text-muted-foreground" aria-live="polite">
+                {locationsJSON.trim()
+                  ? jsonImportPreview.error ||
+                    `Ready to import ${jsonImportPreview.count} location${jsonImportPreview.count === 1 ? "" : "s"}${jsonImportPreview.names.length ? `: ${jsonImportPreview.names.slice(0, 4).join(", ")}${jsonImportPreview.names.length > 4 ? ", …" : ""}` : ""}.`
+                  : "The JSON should use the same field names as the location form."}
+              </p>
+              <button
+                disabled={saving || !jsonImportPreview.count || Boolean(jsonImportPreview.error)}
+                className="h-11 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+              >
+                {saving ? "Importing…" : "Import locations"}
               </button>
             </form>
           </section>

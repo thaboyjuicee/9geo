@@ -114,7 +114,7 @@ export default function DailyPage() {
               onClick={startPlay}
               disabled={!challenge}
             >
-              {completed ? "View today’s results" : "Play today&apos;s challenge"}
+              {completed ? "View today’s results" : "Play today’s challenge"}
             </Button>
             <Link
               href="/leaderboard"
@@ -173,7 +173,7 @@ export default function DailyPage() {
         <Card>
           <CardContent>
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl">Today&apos;s top players</h2>
+              <h2 className="font-display text-xl">Today’s top players</h2>
               <Link
                 href="/leaderboard"
                 className="text-xs text-muted-foreground"
@@ -204,7 +204,7 @@ export default function DailyPage() {
             </div>
             <p className="mt-4 bg-secondary/70 p-4 text-xs leading-5 text-muted-foreground">
               Points fall off with distance from the true spot. Revealing a clue
-              costs a slice of the round&apos;s maximum.
+              costs a slice of the round’s maximum.
             </p>
           </CardContent>
         </Card>

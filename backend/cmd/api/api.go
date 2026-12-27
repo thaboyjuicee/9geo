@@ -90,6 +90,7 @@ func (s *Server) routes(r *gin.Engine) {
 	r.GET("/api/admin/locations", s.requireAdmin(s.adminLocations))
 	r.POST("/api/admin/locations", s.requireAdmin(s.adminCreateLocation))
 	r.POST("/api/admin/content", s.requireAdmin(s.adminCreateLocationContent))
+	r.POST("/api/admin/locations/import", s.requireAdmin(s.adminImportLocations))
 	r.GET("/api/admin/challenges", s.requireAdmin(s.adminChallenges))
 	r.POST("/api/admin/challenges", s.requireAdmin(s.adminCreateChallenge))
 	r.PUT("/api/admin/challenges/:id", s.requireAdmin(s.adminUpdateChallenge))
@@ -832,6 +833,87 @@ func (s *Server) adminCreateLocationContent(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"id": id})
+}
+
+func (s *Server) adminImportLocations(c *gin.Context) {
+	var in struct {
+		Locations []struct {
+			Name        string  `json:"name"`
+			Country     string  `json:"country"`
+			Region      string  `json:"region"`
+			City        string  `json:"city"`
+			Difficulty  string  `json:"difficulty"`
+			Category    string  `json:"category"`
+			Latitude    float64 `json:"latitude"`
+			Longitude   float64 `json:"longitude"`
+			ImageURL    string  `json:"imageUrl"`
+			Provider    string  `json:"provider"`
+			Attribution string  `json:"attribution"`
+			License     string  `json:"license"`
+			Clues       []struct {
+				Label string `json:"label"`
+				Text  string `json:"text"`
+			} `json:"clues"`
+		} `json:"locations"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || len(in.Locations) == 0 || len(in.Locations) > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Provide a locations array with 1 to 100 entries"})
+		return
+	}
+	for index, location := range in.Locations {
+		if strings.TrimSpace(location.Name) == "" || strings.TrimSpace(location.Country) == "" || strings.TrimSpace(location.ImageURL) == "" || location.Latitude < -90 || location.Latitude > 90 || location.Longitude < -180 || location.Longitude > 180 || len(location.Clues) > 4 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Location " + strconv.Itoa(index+1) + ": provide name, country, valid coordinates, imageUrl, and no more than four clues"})
+			return
+		}
+		if location.Difficulty != "easy" && location.Difficulty != "medium" && location.Difficulty != "hard" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Location " + strconv.Itoa(index+1) + ": difficulty must be easy, medium, or hard"})
+			return
+		}
+	}
+
+	tx, err := s.DB.BeginTx(c.Request.Context(), nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not start location import"})
+		return
+	}
+	defer tx.Rollback()
+	ids := make([]int64, 0, len(in.Locations))
+	for _, location := range in.Locations {
+		var id int64
+		err = tx.QueryRow(`INSERT INTO locations(name,country,region,city,latitude,longitude,difficulty,category,verification_status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'verified') RETURNING id`, strings.TrimSpace(location.Name), strings.TrimSpace(location.Country), strings.TrimSpace(location.Region), strings.TrimSpace(location.City), location.Latitude, location.Longitude, location.Difficulty, strings.TrimSpace(location.Category)).Scan(&id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save imported locations"})
+			return
+		}
+		provider := strings.TrimSpace(location.Provider)
+		if provider == "" {
+			provider = "external"
+		}
+		if _, err = tx.Exec(`INSERT INTO location_images(location_id,provider,kind,url,attribution,license,is_primary) VALUES($1,$2,'static',$3,$4,$5,true)`, id, provider, strings.TrimSpace(location.ImageURL), strings.TrimSpace(location.Attribution), strings.TrimSpace(location.License)); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save an imported image"})
+			return
+		}
+		for clueIndex, clue := range location.Clues {
+			text := strings.TrimSpace(clue.Text)
+			if text == "" {
+				continue
+			}
+			clueLabel := strings.TrimSpace(clue.Label)
+			if clueLabel == "" {
+				clueLabel = "Clue " + strconv.Itoa(clueIndex+1)
+			}
+			if _, err = tx.Exec(`INSERT INTO location_clues(location_id,level,label,text) VALUES($1,$2,$3,$4)`, id, clueIndex+1, clueLabel, text); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not save imported clues"})
+				return
+			}
+		}
+		ids = append(ids, id)
+	}
+	if err = tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not complete location import"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"count": len(ids), "ids": ids})
 }
 
 func (s *Server) adminChallenges(c *gin.Context) {
