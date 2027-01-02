@@ -108,14 +108,22 @@ export default function DailyPage() {
               : error || "Loading today’s challenge…"}
           </p>{" "}
           <div className="mt-8 flex gap-3">
-            <Button
-              size="lg"
-              className="rounded-full"
-              onClick={startPlay}
-              disabled={!challenge}
-            >
-              {completed ? "View today’s results" : "Play today’s challenge"}
-            </Button>
+            {challenge ? (
+              <Button
+                size="lg"
+                className="rounded-full"
+                onClick={startPlay}
+              >
+                {completed ? "View today’s results" : "Play today’s challenge"}
+              </Button>
+            ) : (
+              <Link
+                href="/archive"
+                className="inline-flex h-12 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground"
+              >
+                Browse challenge archive
+              </Link>
+            )}
             <Link
               href="/leaderboard"
               className="inline-flex h-12 items-center justify-center rounded-full border border-border bg-card px-6 text-sm font-semibold"
@@ -123,6 +131,14 @@ export default function DailyPage() {
               Leaderboard
             </Link>
           </div>
+          {challenge && (
+            <Link
+              href="/archive"
+              className="mt-4 inline-block text-sm text-muted-foreground hover:text-foreground"
+            >
+              Browse past challenges
+            </Link>
+          )}
           {showGuestForm && (
             <form
               onSubmit={startGuest}

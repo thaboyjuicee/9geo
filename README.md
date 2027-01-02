@@ -25,10 +25,12 @@ Docker is not required for native development and Compose startup is not validat
 
 ## API
 
-- Public: `GET /api/today`, `GET /api/leaderboard`
+- Public: `GET /api/today`, `GET /api/challenges/archive`, `GET /api/leaderboard`
 - Auth: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/me`
 - Gameplay: `GET /api/me/challenge`, `GET /api/rounds/:n`, `POST /api/rounds/:n/clues/:level/reveal`, `POST /api/rounds/:n/guess`, `GET /api/results`
 - Admin: `GET /api/admin/locations`, `POST /api/admin/locations`
+
+Gameplay round, clue, and guess endpoints accept `?challengeId=<id>` for a past published challenge from the archive. Archive runs are saved once per player for that challenge.
 
 ## Scoring
 

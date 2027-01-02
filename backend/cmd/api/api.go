@@ -74,6 +74,7 @@ func (s *SessionStore) Delete(id string) {
 func (s *Server) routes(r *gin.Engine) {
 	r.GET("/healthz", s.health)
 	r.GET("/api/today", s.today)
+	r.GET("/api/challenges/archive", s.challengeArchive)
 	r.GET("/api/leaderboard", s.leaderboard)
 	r.POST("/api/auth/register", s.register)
 	r.POST("/api/auth/login", s.login)
@@ -360,23 +361,86 @@ func (s *Server) today(c *gin.Context) {
 	c.JSON(200, gin.H{"id": id, "title": title, "date": date, "roundCount": rounds})
 }
 
+func (s *Server) challengeArchive(c *gin.Context) {
+	rows, err := s.DB.Query(`
+SELECT id,title,challenge_date::text,round_count
+FROM daily_challenges
+WHERE challenge_date<CURRENT_DATE AND status IN ('published','archived')
+ORDER BY challenge_date DESC`)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not load challenge archive"})
+		return
+	}
+	defer rows.Close()
+	challenges := []gin.H{}
+	for rows.Next() {
+		var id int64
+		var title, date string
+		var roundCount int
+		if err := rows.Scan(&id, &title, &date, &roundCount); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not load challenge archive"})
+			return
+		}
+		challenges = append(challenges, gin.H{
+			"id": id, "title": title, "date": date, "roundCount": roundCount,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not load challenge archive"})
+		return
+	}
+	c.JSON(http.StatusOK, challenges)
+}
+
+func (s *Server) challengeIDForPlay(c *gin.Context) (int64, int, string) {
+	rawID, provided := c.GetQuery("challengeId")
+	if !provided {
+		var id int64
+		err := s.DB.QueryRow(`SELECT id FROM daily_challenges WHERE challenge_date=CURRENT_DATE AND status='published'`).Scan(&id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, http.StatusNotFound, "Challenge not found"
+			}
+			return 0, http.StatusInternalServerError, "Could not load challenge"
+		}
+		return id, 0, ""
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id < 1 {
+		return 0, http.StatusBadRequest, "Invalid challenge ID"
+	}
+	err = s.DB.QueryRow(`
+SELECT id FROM daily_challenges
+WHERE id=$1 AND challenge_date<CURRENT_DATE AND status IN ('published','archived')`, id).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, http.StatusNotFound, "Archive challenge not found"
+		}
+		return 0, http.StatusInternalServerError, "Could not load archive challenge"
+	}
+	return id, 0, ""
+}
+
 func (s *Server) meChallenge(c *gin.Context) {
 	s.today(c)
 }
 
 func (s *Server) round(c *gin.Context) {
 	n, _ := strconv.Atoi(c.Param("n"))
-	var challengeID int64
-	if err := s.DB.QueryRow(`SELECT id FROM daily_challenges WHERE challenge_date=CURRENT_DATE AND status='published'`).Scan(&challengeID); err != nil {
-		c.JSON(404, gin.H{"error": "Challenge not found"})
+	challengeID, status, message := s.challengeIDForPlay(c)
+	if status != 0 {
+		c.JSON(status, gin.H{"error": message})
 		return
 	}
 	var roundID, locationID int64
+	var roundCount int
 	var provider, kind, url, attribution, license sql.NullString
 	err := s.DB.QueryRow(`
-SELECT cr.id,cr.location_id,li.provider,li.kind,COALESCE(li.url,''),COALESCE(li.attribution,''),COALESCE(li.license,'')
-FROM challenge_rounds cr JOIN location_images li ON li.location_id=cr.location_id AND li.is_primary
-WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID, &locationID, &provider, &kind, &url, &attribution, &license)
+SELECT cr.id,cr.location_id,dc.round_count,li.provider,li.kind,COALESCE(li.url,''),COALESCE(li.attribution,''),COALESCE(li.license,'')
+FROM challenge_rounds cr
+JOIN daily_challenges dc ON dc.id=cr.challenge_id
+JOIN location_images li ON li.location_id=cr.location_id AND li.is_primary
+WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID, &locationID, &roundCount, &provider, &kind, &url, &attribution, &license)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "Round not found"})
 		return
@@ -415,11 +479,11 @@ WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID,
 			c.JSON(500, gin.H{"error": "Could not load answer"})
 			return
 		}
-		c.JSON(200, gin.H{"round": n, "roundId": roundID, "name": name, "country": country, "region": region, "city": city, "image": gin.H{"provider": provider.String, "type": kind.String, "kind": kind.String, "source": url.String, "url": url.String, "attribution": attribution.String, "license": license.String}, "clues": clues, "cluePenaltyPct": cluePenalty, "maxCluePenaltyPct": maxCluePenalty, "submitted": true, "distanceKm": distance, "baseScore": base, "score": score, "cluesRevealed": cluesRevealed, "guess": gin.H{"latitude": glat, "longitude": glng}, "answer": gin.H{"latitude": alat, "longitude": alng, "name": name}})
+		c.JSON(200, gin.H{"round": n, "roundCount": roundCount, "roundId": roundID, "name": name, "country": country, "region": region, "city": city, "image": gin.H{"provider": provider.String, "type": kind.String, "kind": kind.String, "source": url.String, "url": url.String, "attribution": attribution.String, "license": license.String}, "clues": clues, "cluePenaltyPct": cluePenalty, "maxCluePenaltyPct": maxCluePenalty, "submitted": true, "distanceKm": distance, "baseScore": base, "score": score, "cluesRevealed": cluesRevealed, "guess": gin.H{"latitude": glat, "longitude": glng}, "answer": gin.H{"latitude": alat, "longitude": alng, "name": name}})
 		return
 	}
 	c.JSON(200, gin.H{
-		"round": n, "name": name, "country": country, "region": region, "city": city,
+		"round": n, "roundCount": roundCount, "name": name, "country": country, "region": region, "city": city,
 		"roundId": roundID,
 		"image": gin.H{
 			"provider":    provider.String,
@@ -442,10 +506,15 @@ func (s *Server) revealClue(c *gin.Context) {
 		return
 	}
 	user := currentSession(c)
-	var challengeID, roundID, locationID int64
+	challengeID, status, message := s.challengeIDForPlay(c)
+	if status != 0 {
+		c.JSON(status, gin.H{"error": message})
+		return
+	}
+	var roundID, locationID int64
 	err := s.DB.QueryRow(`
-SELECT dc.id,cr.id,cr.location_id FROM daily_challenges dc JOIN challenge_rounds cr ON cr.challenge_id=dc.id
-WHERE dc.challenge_date=CURRENT_DATE AND dc.status='published' AND cr.round_number=$1`, n).Scan(&challengeID, &roundID, &locationID)
+SELECT cr.id,cr.location_id FROM challenge_rounds cr
+WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID, &locationID)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "Round not found"})
 		return
@@ -476,10 +545,15 @@ WHERE dc.challenge_date=CURRENT_DATE AND dc.status='published' AND cr.round_numb
 func (s *Server) guess(c *gin.Context) {
 	n, _ := strconv.Atoi(c.Param("n"))
 	user := currentSession(c)
-	var challengeID, roundID, locationID int64
+	challengeID, status, message := s.challengeIDForPlay(c)
+	if status != 0 {
+		c.JSON(status, gin.H{"error": message})
+		return
+	}
+	var roundID, locationID int64
 	err := s.DB.QueryRow(`
-SELECT dc.id,cr.id,cr.location_id FROM daily_challenges dc JOIN challenge_rounds cr ON cr.challenge_id=dc.id
-WHERE dc.challenge_date=CURRENT_DATE AND dc.status='published' AND cr.round_number=$1`, n).Scan(&challengeID, &roundID, &locationID)
+SELECT cr.id,cr.location_id FROM challenge_rounds cr
+WHERE cr.challenge_id=$1 AND cr.round_number=$2`, challengeID, n).Scan(&roundID, &locationID)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "Round not found"})
 		return
@@ -641,7 +715,7 @@ ORDER BY cr.round_number`, challengeID, user.UserID)
 				}
 				roundRows.Close()
 			}
-			result = append(result, gin.H{"date": date, "title": title, "roundCount": roundCount, "totalScore": score, "totalDistanceKm": distance, "roundsPlayed": rounds, "rounds": roundsDetail})
+			result = append(result, gin.H{"id": challengeID, "date": date, "title": title, "roundCount": roundCount, "totalScore": score, "totalDistanceKm": distance, "roundsPlayed": rounds, "rounds": roundsDetail})
 		}
 	}
 	c.JSON(200, result)

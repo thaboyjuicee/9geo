@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Trophy } from "lucide-react";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
@@ -21,6 +22,7 @@ type RoundResult = {
   cluesRevealed?: number;
 };
 type Result = {
+  id: number;
   date: string;
   title: string;
   roundCount: number;
@@ -53,7 +55,7 @@ function ScoreDistribution({ distribution }: { distribution: Distribution }) {
  const playerScore=distribution.playerScore ?? 0;
  const playerIndex=Math.min(bins-1,Math.floor(playerScore/maximum*bins));
  return <div className="mt-4 rounded-[14px] border border-border bg-card p-5">
-  <div className="flex items-end justify-between gap-4"><div><p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Today's score distribution</p><p className="mt-2 font-mono text-sm">{distribution.playerScore?.toLocaleString()} points</p></div><p className="text-right font-display text-3xl">{distribution.percentile}%<span className="mt-1 block font-mono text-[10px] text-muted-foreground">Better than players</span></p></div>
+  <div className="flex items-end justify-between gap-4"><div><p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Today&apos;s score distribution</p><p className="mt-2 font-mono text-sm">{distribution.playerScore?.toLocaleString()} points</p></div><p className="text-right font-display text-3xl">{distribution.percentile}%<span className="mt-1 block font-mono text-[10px] text-muted-foreground">Better than players</span></p></div>
   <div className="mt-5 flex h-28 items-end gap-1" role="img" aria-label={`Score distribution based on ${distribution.sampleSize} completed players`}>
    {counts.map((count,index)=><div key={index} className="relative flex-1" title={`${count} players`}><div className={`w-full rounded-t-sm ${index===playerIndex?"bg-accent":"bg-primary/35"}`} style={{height:`${Math.max(3,count/maxCount*100)}%`}} /></div>)}
   </div>
@@ -62,13 +64,21 @@ function ScoreDistribution({ distribution }: { distribution: Distribution }) {
  </div>;
 }
 
-export default function ResultsPage() {
+function ResultsContent() {
+  const searchParams = useSearchParams();
+  const rawChallengeId = searchParams.get("challengeId");
+  const selectedChallengeId =
+    rawChallengeId === null
+      ? null
+      : /^\d+$/.test(rawChallengeId)
+        ? Number(rawChallengeId)
+        : -1;
   const [results, setResults] = useState<Result[]>([]);
   const [roundCount, setRoundCount] = useState(5);
   const [challengeDate, setChallengeDate] = useState("");
   const [error, setError] = useState("");
   const [isGuest, setIsGuest] = useState(false);
- const [distribution,setDistribution]=useState<Distribution|null>(null);
+  const [distribution,setDistribution]=useState<Distribution|null>(null);
   useEffect(() => {
     api<{ isGuest: boolean }>("/api/me")
       .then((u) => setIsGuest(u.isGuest))
@@ -85,12 +95,17 @@ export default function ResultsPage() {
     api<Distribution>("/api/results/distribution").then(setDistribution).catch(()=>setDistribution(null));
   }, []);
   const today = results.find((r) => r.date === challengeDate);
+  const selectedChallenge =
+    selectedChallengeId === null
+      ? today
+      : results.find((result) => result.id === selectedChallengeId);
+  const viewingArchive = selectedChallengeId !== null;
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-5 py-12">
         <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-          {today?.date ?? "Your daily challenges"}
+          {selectedChallenge?.date ?? "Your daily challenges"}
         </p>
         <h1 className="font-display mt-3 text-5xl tracking-tight">
           Your results
@@ -122,49 +137,54 @@ export default function ResultsPage() {
             <section className="mt-6 grid gap-6 rounded-[14px] border border-border bg-card p-6 sm:grid-cols-[1fr_auto]">
               <div>
                 <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-                  Today’s score
+                  {viewingArchive
+                    ? selectedChallenge?.title ?? "Archived challenge score"
+                    : "Today’s score"}
                 </p>
                 <p className="font-display mt-2 text-5xl">
-                  {(today?.totalScore ?? 0).toLocaleString()}
+                  {(selectedChallenge?.totalScore ?? 0).toLocaleString()}
                 </p>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  of {(roundCount * 5000).toLocaleString()} possible
+                  of {((selectedChallenge?.roundCount ?? roundCount) * 5000).toLocaleString()} possible
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-8">
                 <div>
                   <p className="text-xs text-muted-foreground">Rounds played</p>
                   <p className="mt-2 font-mono">
-                    {today?.roundsPlayed ?? 0}/{roundCount}
+                    {selectedChallenge?.roundsPlayed ?? 0}/{selectedChallenge?.roundCount ?? roundCount}
                   </p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Total miss</p>
                   <p className="mt-2 font-mono">
-                    {(today?.totalDistanceKm ?? 0).toFixed(1)} km
+                    {(selectedChallenge?.totalDistanceKm ?? 0).toFixed(1)} km
                   </p>
                 </div>
               </div>
             </section>
-            {today && today.roundsPlayed < roundCount && (
+            {selectedChallenge &&
+              selectedChallenge.roundsPlayed < selectedChallenge.roundCount && (
               <div className="mt-5 flex items-center justify-between gap-3 rounded-lg bg-accent/10 px-4 py-3 text-sm">
                 <span>
-                  {roundCount - today.roundsPlayed} rounds left in this
+                  {selectedChallenge.roundCount - selectedChallenge.roundsPlayed} rounds left in this
                   challenge.
                 </span>
                 <Link
-                  href={`/play/${today.roundsPlayed + 1}`}
+                  href={`/play/${selectedChallenge.roundsPlayed + 1}${
+                    viewingArchive ? `?challengeId=${selectedChallenge.id}` : ""
+                  }`}
                   className="h-9 shrink-0 rounded-full border border-accent px-4 leading-9"
                 >
                   Continue
                 </Link>
               </div>
             )}
-            {!isGuest && distribution && <><h2 className="font-display mt-10 text-2xl">Performance</h2><ScoreDistribution distribution={distribution} /></>}
+            {!viewingArchive && !isGuest && distribution && <><h2 className="font-display mt-10 text-2xl">Performance</h2><ScoreDistribution distribution={distribution} /></>}
             <h2 className="font-display mt-10 text-2xl">Round by round</h2>
-            {today?.rounds?.length ? (
+            {selectedChallenge?.rounds?.length ? (
               <div className="mt-4 divide-y divide-border overflow-hidden rounded-[14px] border border-border bg-card">
-                {today.rounds.map((round) => (
+                {selectedChallenge.rounds.map((round) => (
                   <div
                     key={round.round}
                     className="grid gap-3 px-5 py-4 sm:grid-cols-[44px_1fr_auto]"
@@ -199,7 +219,11 @@ export default function ResultsPage() {
                             Not played yet
                           </p>
                           <Link
-                            href={`/play/${round.round}`}
+                            href={`/play/${round.round}${
+                              viewingArchive
+                                ? `?challengeId=${selectedChallenge.id}`
+                                : ""
+                            }`}
                             className="mt-1 inline-block text-sm text-primary"
                           >
                             Play round
@@ -229,7 +253,7 @@ export default function ResultsPage() {
             <div className="mt-4 divide-y divide-border overflow-hidden rounded-[14px] border border-border bg-card">
               {results.map((r) => (
                 <div
-                  key={r.date}
+                  key={r.id}
                   className="grid grid-cols-[1fr_auto] items-center px-5 py-4"
                 >
                   <div>
@@ -246,8 +270,7 @@ export default function ResultsPage() {
               ))}
               {!results.length && (
                 <p className="p-5 text-sm text-muted-foreground">
-                  No rounds played yet. Start today’s challenge to see your
-                  results.
+                  No rounds played yet. Start a challenge to see your results.
                 </p>
               )}
             </div>
@@ -266,9 +289,29 @@ export default function ResultsPage() {
           >
             Back to today
           </Link>
+          <Link
+            href="/archive"
+            className="h-11 rounded-full px-5 leading-[44px] text-sm"
+          >
+            Challenge archive
+          </Link>
         </div>
       </main>
       <SiteFooter />
     </div>
+  );
+}
+
+export default function ResultsPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="grid min-h-screen place-items-center text-sm text-muted-foreground">
+          Loading results…
+        </main>
+      }
+    >
+      <ResultsContent />
+    </Suspense>
   );
 }

@@ -21,6 +21,7 @@ export function SiteHeader() {
         </Link>
          <nav className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-8 text-sm md:flex">
            <Link href="/daily" className="text-muted-foreground hover:text-foreground">Today</Link>
+           <Link href="/archive" className="text-muted-foreground hover:text-foreground">Archive</Link>
            <Link href="/leaderboard" className="text-muted-foreground hover:text-foreground">Leaderboard</Link>
            <Link href="/#how" className="text-muted-foreground hover:text-foreground">How it works</Link>
         </nav>
@@ -29,7 +30,7 @@ export function SiteHeader() {
          </div>
          <button aria-label={menuOpen?"Close navigation":"Open navigation"} aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)} className="ml-auto grid h-11 w-11 place-items-center rounded-lg md:hidden">{menuOpen?<X className="h-5 w-5"/>:<Menu className="h-5 w-5"/>}</button>
       </div>
-       {menuOpen&&<nav className="absolute left-0 right-0 top-16 border-b border-border bg-background p-5 md:hidden"><div className="flex flex-col gap-4 text-sm"><Link href="/daily" onClick={()=>setMenuOpen(false)}>Today</Link><Link href="/leaderboard" onClick={()=>setMenuOpen(false)}>Leaderboard</Link><Link href="/#how" onClick={()=>setMenuOpen(false)}>How it works</Link>{user?<><Link href="/profile" onClick={()=>setMenuOpen(false)}>Profile</Link>{user.role==="admin"&&<Link href="/admin" onClick={()=>setMenuOpen(false)}>Admin</Link>}<button onClick={signOut} className="text-left">Sign out</button></>:<Link href="/auth" onClick={()=>setMenuOpen(false)}>Sign in</Link>}</div></nav>}
+       {menuOpen&&<nav className="absolute left-0 right-0 top-16 border-b border-border bg-background p-5 md:hidden"><div className="flex flex-col gap-4 text-sm"><Link href="/daily" onClick={()=>setMenuOpen(false)}>Today</Link><Link href="/archive" onClick={()=>setMenuOpen(false)}>Archive</Link><Link href="/leaderboard" onClick={()=>setMenuOpen(false)}>Leaderboard</Link><Link href="/#how" onClick={()=>setMenuOpen(false)}>How it works</Link>{user?<><Link href="/profile" onClick={()=>setMenuOpen(false)}>Profile</Link>{user.role==="admin"&&<Link href="/admin" onClick={()=>setMenuOpen(false)}>Admin</Link>}<button onClick={signOut} className="text-left">Sign out</button></>:<Link href="/auth" onClick={()=>setMenuOpen(false)}>Sign in</Link>}</div></nav>}
     </header>
   );
 }

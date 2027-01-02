@@ -11,6 +11,7 @@ type Point = { latitude: number; longitude: number };
 type Clue = { level: number; label: string; text?: string };
 type Round = {
   round: number;
+  roundCount: number;
   name: string;
   country: string;
   region: string;
@@ -44,8 +45,10 @@ const rasterFallbackStyle: StyleSpecification = {
 
 export default function PlayRoundPage({
   roundNumber,
+  challengeId,
 }: {
   roundNumber: number;
+  challengeId?: string;
 }) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -64,9 +67,15 @@ export default function PlayRoundPage({
   const [mapAttempt, setMapAttempt] = useState(0);
   const [imageLoading, setImageLoading] = useState(true);
   const [imageFailed, setImageFailed] = useState(false);
+  const challengeQuery = challengeId
+    ? `?challengeId=${encodeURIComponent(challengeId)}`
+    : "";
+  const resultsHref = challengeId
+    ? `/results?challengeId=${encodeURIComponent(challengeId)}`
+    : "/results";
   useEffect(() => {
     let active = true;
-    api<Round>(`/api/rounds/${roundNumber}`)
+    api<Round>(`/api/rounds/${roundNumber}${challengeQuery}`)
       .then((value) => {
         if (!active) return;
         setRound(value);
@@ -92,7 +101,7 @@ export default function PlayRoundPage({
     return () => {
       active = false;
     };
-  }, [roundNumber]);
+  }, [roundNumber, challengeQuery]);
   const roundLoaded = Boolean(round);
   useEffect(() => {
     if (!mapContainer.current || map.current) return;
@@ -223,10 +232,13 @@ export default function PlayRoundPage({
     setPending(true);
     setError("");
     try {
-      const result = await api<Round>(`/api/rounds/${roundNumber}/guess`, {
+      const result = await api<Round>(
+        `/api/rounds/${roundNumber}/guess${challengeQuery}`,
+        {
         method: "POST",
         body: JSON.stringify(guess),
-      });
+        },
+      );
       setRound((current) =>
         current ? { ...current, ...result, submitted: true } : current,
       );
@@ -243,7 +255,7 @@ export default function PlayRoundPage({
     setError("");
     try {
       const result = await api<{ level: number; text: string }>(
-        `/api/rounds/${roundNumber}/clues/${level}/reveal`,
+        `/api/rounds/${roundNumber}/clues/${level}/reveal${challengeQuery}`,
         { method: "POST", body: "{}" },
       );
       setRevealed((current) => ({ ...current, [level]: result.text }));
@@ -282,10 +294,10 @@ export default function PlayRoundPage({
         </Link>
         <div className="text-center">
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] opacity-60">
-            Round {roundNumber}/5
+            Round {roundNumber}/{round.roundCount}
           </p>
           <div className="mt-1 flex gap-1">
-            {[1, 2, 3, 4, 5].map((n) => (
+            {Array.from({ length: round.roundCount }, (_, index) => index + 1).map((n) => (
               <span
                 key={n}
                 className={`h-1.5 rounded-full ${n === roundNumber ? "w-6 bg-accent" : n < roundNumber ? "w-3 bg-white/70" : "w-3 bg-white/25"}`}
@@ -432,14 +444,16 @@ export default function PlayRoundPage({
               <div className="mt-5 flex gap-2">
                 <Link
                   href={
-                    roundNumber < 5 ? `/play/${roundNumber + 1}` : "/results"
+                  roundNumber < round.roundCount
+                    ? `/play/${roundNumber + 1}${challengeQuery}`
+                    : resultsHref
                   }
                   className="h-11 flex-1 rounded-full bg-primary text-center leading-[44px] text-sm font-semibold text-primary-foreground"
                 >
-                  {roundNumber < 5 ? "Next round" : "See final results"}
+                  {roundNumber < round.roundCount ? "Next round" : "See final results"}
                 </Link>
                 <Link
-                  href="/results"
+                  href={resultsHref}
                   className="h-11 flex-1 rounded-full border border-border text-center leading-[44px] text-sm"
                 >
                   Results
